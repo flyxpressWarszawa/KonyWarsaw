@@ -21,6 +21,19 @@ PROCESS_BOOT_ID = secrets.token_hex(8)
 PROCESS_BOOT_MONOTONIC = time.monotonic()
 
 
+def load_source_secrets(environ) -> dict[str, str]:
+    """Overlay one COMBO key without reading or replacing the existing secret map in Render."""
+    source_secrets = json.loads(environ["MSW_INTAKE_SECRETS_JSON"])
+    if not isinstance(source_secrets, dict):
+        raise ValueError("intake_secrets_invalid")
+    combo_secret = environ.get("MSW_COMBO_LEAD_SECRET")
+    if combo_secret is not None:
+        if not isinstance(combo_secret, str) or len(combo_secret) < 32:
+            raise ValueError("combo_secret_invalid")
+        source_secrets = {**source_secrets, "mobilny-serwis-warszawa.pl": combo_secret}
+    return source_secrets
+
+
 class LeadProxy:
     def __init__(self, source_secrets: dict[str, str], send):
         if not isinstance(source_secrets, dict) or not source_secrets or any(
@@ -125,7 +138,7 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
 
 
 if __name__ == "__main__":
-    secrets = json.loads(os.environ["MSW_INTAKE_SECRETS_JSON"])
+    secrets = load_source_secrets(os.environ)
     sender = BazaSender(os.environ["MSW_LEAD_BAZA_SECRET"],
                         sites_token=os.environ["MSW_SITES_AUTH_TOKEN"])
     proxy = LeadProxy(secrets, sender)
