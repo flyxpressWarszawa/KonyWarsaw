@@ -61,10 +61,14 @@ def probe(data_dir: Path, client: Client, *, now: float | None = None) -> dict:
         remote = client.send('status', {'job_id': job_id})
     except TransportError as exc:
         return {**result, 'state': 'status_unavailable', 'error_class': type(exc).__name__}
+    id_match = remote.get('id') == job_id
+    payload_match = remote.get('payload_sha256') == payload_sha
+    result_match = remote.get('result_sha256') == result_sha
     return {**result, 'state': 'matched' if
-            remote.get('id') == job_id and remote.get('payload_sha256') == payload_sha and
-            remote.get('result_sha256') == result_sha and remote.get('state') in ('completed', 'failed')
-            else 'not_matched', 'local_state': local_state,
+            id_match and payload_match and result_match and
+            remote.get('state') in ('completed', 'failed') else 'not_matched',
+            'id_match': id_match, 'payload_digest_match': payload_match,
+            'result_digest_match': result_match, 'local_state': local_state,
             'remote_state': remote.get('state') if remote.get('state') in
             ('completed', 'failed', 'pending', 'leased') else 'other'}
 
