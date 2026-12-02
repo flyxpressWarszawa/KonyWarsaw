@@ -51,14 +51,26 @@ function wp_safe_remote_post($url, $options) {
 }
 require dirname(__DIR__) . '/class-render-lead-bridge.php';
 check(MSWPC_Render_Lead_Bridge::enqueue($id), 'enqueue failed');
+$pending = MSWPC_Store::$state['render_lead_v1_' . $id];
+check(($pending['source_created_at'] ?? null) === 120, 'source timestamp evidence missing');
+check(($pending['source_origin'] ?? null) === 'https://wideodom.eu', 'source origin evidence missing');
+check(($pending['opt_in_start_at'] ?? null) === 100, 'opt-in fence evidence missing');
 check(MSWPC_Render_Lead_Bridge::requires_retention($id, 120, 'https://wideodom.eu'), 'pending must be retained');
+check(MSWPC_Render_Lead_Bridge::requires_retention($id, 121, 'https://wideodom.eu'), 'timestamp mismatch must retain fail-closed');
+check(MSWPC_Render_Lead_Bridge::requires_retention($id, 120, 'https://other.invalid'), 'origin mismatch must retain fail-closed');
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'retry_same_event', '503 must stay pending');
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'idle', 'outage retry ignored backoff');
 MSWPC_Store::$state['render_lead_v1_' . $id]['next_attempt_at'] = 0; // clock advanced
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'delivered_verified', 'matching readback required');
 check(count($GLOBALS['sent']) === 2 && $GLOBALS['sent'][0] === $GLOBALS['sent'][1], 'retry changed body');
 check(MSWPC_Render_Lead_Bridge::acknowledged($id), 'ack not stored');
+$delivered = MSWPC_Store::$state['render_lead_v1_' . $id];
+check(!isset($delivered['cipher']), 'PII copy survived verified ACK');
+check(($delivered['source_created_at'] ?? null) === 120
+    && ($delivered['source_origin'] ?? null) === 'https://wideodom.eu'
+    && ($delivered['opt_in_start_at'] ?? null) === 100, 'delivery dropped eligibility evidence');
 check(!MSWPC_Render_Lead_Bridge::requires_retention($id, 120, 'https://wideodom.eu'), 'acked row held');
+check(MSWPC_Render_Lead_Bridge::requires_retention($id, 121, 'https://wideodom.eu'), 'mismatched cleanup evidence accepted after ACK');
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'idle', 'duplicate send after ack');
 $other = str_repeat('b', 24);
 MSWPC_Leads38::$rows[$other] = array_replace(MSWPC_Leads38::$rows[$id], ['id'=>$other]);
