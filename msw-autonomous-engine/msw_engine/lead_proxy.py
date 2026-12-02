@@ -54,15 +54,31 @@ class LeadProxy:
                 "stored": True, "baza_readback_verified": True}
 
 
-def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0"):
+def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_form=None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             return  # Do not log paths or headers containing customer data.
 
         def do_GET(self):
-            self.reply(200, {"state": "ready"}) if self.path == "/health" else self.reply(404, {"error": "not_found"})
+            if self.path == "/health":
+                return self.reply(200, {"state": "ready"})
+            if self.path == "/zgloszenie" and public_form is not None:
+                return self.reply_html(200, public_form.page())
+            self.reply(404, {"error": "not_found"})
 
         def do_POST(self):
+            if self.path == "/v1/public-leads" and public_form is not None:
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 1 <= length <= 8192:
+                        raise IntakeError("body_limit", 413)
+                    if not self.headers.get("Content-Type", "").lower().startswith("application/x-www-form-urlencoded"):
+                        raise IntakeError("invalid_form", 422)
+                    return self.reply(200, public_form.accept(self.rfile.read(length)))
+                except IntakeError as exc:
+                    return self.reply(exc.status, {"error": str(exc)})
+                except (OSError, ValueError):
+                    return self.reply(503, {"error": "delivery_unavailable_retry_same_event"})
             if self.path != "/v1/leads":
                 return self.reply(404, {"error": "not_found"})
             try:
@@ -86,6 +102,16 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0"):
             self.end_headers()
             self.wfile.write(raw)
 
+        def reply_html(self, status: int, html: str):
+            raw = html.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(raw)
+
     return ThreadingHTTPServer((host, port), Handler)
 
 
@@ -93,4 +119,15 @@ if __name__ == "__main__":
     secrets = json.loads(os.environ["MSW_INTAKE_SECRETS_JSON"])
     sender = BazaSender(os.environ["MSW_LEAD_BAZA_SECRET"],
                         sites_token=os.environ["MSW_SITES_AUTH_TOKEN"])
-    create_server(LeadProxy(secrets, sender), int(os.environ.get("PORT", "10000"))).serve_forever()
+    proxy = LeadProxy(secrets, sender)
+    public_form = None
+    if os.environ.get("MSW_PUBLIC_FORM_ENABLED") == "1":
+        from .lead_form import PublicLeadForm, TurnstileVerifier
+        source = "mobilny-serwis-warszawa.pl"
+        public_form = PublicLeadForm(proxy, source=source, source_secret=secrets[source],
+                                     form_secret=os.environ["MSW_PUBLIC_FORM_SECRET"],
+                                     site_key=os.environ["MSW_TURNSTILE_SITE_KEY"],
+                                     privacy_url=os.environ["MSW_PRIVACY_URL"],
+                                     verify_human=TurnstileVerifier(os.environ["MSW_TURNSTILE_SECRET"],
+                                                                    os.environ["MSW_TURNSTILE_HOSTNAME"]))
+    create_server(proxy, int(os.environ.get("PORT", "10000")), public_form=public_form).serve_forever()
