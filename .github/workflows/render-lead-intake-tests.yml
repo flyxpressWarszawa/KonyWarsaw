@@ -8,6 +8,7 @@ on:
       - 'msw-autonomous-engine/tests/test_lead_delivery.py'
       - 'msw-autonomous-engine/msw_engine/lead_proxy.py'
       - 'msw-autonomous-engine/tests/test_lead_proxy.py'
+      - 'msw-autonomous-engine/integrations/wp-combo/**'
       - '.github/workflows/render-lead-intake-tests.yml'
 permissions:
   contents: read
@@ -25,3 +26,11 @@ jobs:
           python-version: '3.11'
       - run: python -m py_compile msw_engine/lead_intake.py msw_engine/lead_delivery.py msw_engine/lead_proxy.py
       - run: python -m unittest discover -s tests -p 'test_lead_*.py' -v
+  combo-bridge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: php -l msw-autonomous-engine/integrations/wp-combo/class-render-lead-bridge.php
+      - run: php -l msw-autonomous-engine/integrations/wp-combo/tests/bridge-test.php
+      - run: php msw-autonomous-engine/integrations/wp-combo/tests/bridge-test.php

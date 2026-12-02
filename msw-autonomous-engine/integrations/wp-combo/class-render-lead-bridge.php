@@ -1,0 +1,150 @@
+<?php
+/**
+ * Opt-in mirror of COMBO 38 leads to the Render intake. No customer message is sent.
+ * Include from COMBO after MSWPC_Leads38 and MSWPC_Store are available.
+ * Call enqueue($id) after Leads38::create has confirmed its local readback.
+ * Call tick() from the existing COMBO cron; do not register another schedule.
+ */
+if (!defined('ABSPATH')) { exit; }
+
+final class MSWPC_Render_Lead_Bridge {
+    private const PREFIX = 'render_lead_v1_';
+    private const SOURCES = ['mobilny-serwis-warszawa.pl', 'wideodom.eu'];
+
+    private static function enabled(): bool {
+        return defined('MSWPC_RENDER_LEAD_ENABLED') && MSWPC_RENDER_LEAD_ENABLED === true;
+    }
+    private static function source(): string {
+        return strtolower((string)wp_parse_url(home_url('/'), PHP_URL_HOST));
+    }
+    private static function configured(): bool {
+        if (!self::enabled() || !in_array(self::source(), self::SOURCES, true)) return false;
+        if (!defined('MSWPC_RENDER_LEAD_START_AT') || !is_int(MSWPC_RENDER_LEAD_START_AT)
+            || MSWPC_RENDER_LEAD_START_AT < 1) return false;
+        if (!defined('MSWPC_RENDER_LEAD_SECRET') || !is_string(MSWPC_RENDER_LEAD_SECRET)
+            || strlen(MSWPC_RENDER_LEAD_SECRET) < 32) return false;
+        if (!defined('MSWPC_RENDER_LEAD_ENDPOINT') || !is_string(MSWPC_RENDER_LEAD_ENDPOINT)) return false;
+        $url = wp_parse_url(MSWPC_RENDER_LEAD_ENDPOINT);
+        return is_array($url) && ($url['scheme'] ?? '') === 'https'
+            && preg_match('/\A[a-z0-9-]+\.onrender\.com\z/D', (string)($url['host'] ?? '')) === 1
+            && ($url['path'] ?? '') === '/v1/leads' && !isset($url['query']) && !isset($url['fragment'])
+            && !isset($url['user']) && !isset($url['pass']) && !isset($url['port']);
+    }
+    private static function key(string $id): string { return self::PREFIX . $id; }
+    private static function valid_id(string $id): bool {
+        return preg_match('/\A[a-f0-9]{24}\z/D', $id) === 1;
+    }
+    private static function stored(string $id) {
+        return MSWPC_Store::get_state(self::key($id), null);
+    }
+
+    /** A local record is copied and read back before any network attempt. */
+    public static function enqueue(string $id): bool {
+        if (!self::configured() || !self::valid_id($id)) return false;
+        $lock = MSWPC_Store::lock('render-lead-' . $id, 30);
+        if (!$lock) return false;
+        try {
+            $existing = self::stored($id);
+            if (is_array($existing)) return ($existing['state'] ?? '') === 'delivered'
+                ? self::acknowledged($id) : self::checked($existing) !== false;
+            $lead = MSWPC_Leads38::load($id);
+            if (!is_array($lead) || ($lead['schema'] ?? '') !== 'msw.lead38.v1'
+                || ($lead['id'] ?? '') !== $id || !is_array($lead['data'] ?? null)) return false;
+            if ((int)($lead['created_at'] ?? 0) < MSWPC_RENDER_LEAD_START_AT) return false;
+            // Hub copies of satellite leads use another local ID. Only the original form site mirrors.
+            if (($lead['source'] ?? '') !== untrailingslashit(home_url('/'))) return false;
+            $d = $lead['data'];
+            foreach (['name','email','phone','message','city','service'] as $field)
+                if (!is_string($d[$field] ?? null)) return false;
+            // This bridge is limited to already consented COMBO 38 submissions.
+            $event = [
+                'schema'=>'msw.lead.v1', 'source'=>self::source(), 'external_id'=>$id,
+                'contact'=>['phone'=>$d['phone'], 'email'=>$d['email']],
+                'client_name'=>$d['name'], 'service'=>$d['service'],
+                'location'=>$d['city'], 'description'=>$d['message'], 'contact_permission'=>true
+            ];
+            $raw = wp_json_encode($event, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            if (!is_string($raw) || strlen($raw) > 16384) return false;
+            $cipher = MSWPC_Store::seal($raw);
+            if (is_wp_error($cipher)) return false;
+            $state = ['sha256'=>hash('sha256', $raw), 'cipher'=>$cipher, 'state'=>'pending'];
+            MSWPC_Store::set_state(self::key($id), $state);
+            $saved = self::stored($id);
+            return is_array($saved) && self::checked($saved) === $raw;
+        } finally { MSWPC_Store::unlock('render-lead-' . $id, $lock); }
+    }
+    private static function checked(array $state) {
+        if (!is_string($state['cipher'] ?? null) || !is_string($state['sha256'] ?? null)) return false;
+        $raw = MSWPC_Store::open($state['cipher']);
+        return is_string($raw) && hash_equals($state['sha256'], hash('sha256', $raw)) ? $raw : false;
+    }
+
+    /** At most one outbound attempt per existing cron tick. Unknown outcome stays pending. */
+    public static function tick(): array {
+        if (!self::configured()) return ['state'=>'disabled'];
+        // A short bounded scan is sufficient for the opt-in pilot; it is not a fleet migration.
+        $ids = array_keys(array_slice(MSWPC_Leads38::index(), -50, null, true));
+        foreach ($ids as $id) {
+            if (!self::valid_id((string)$id)) continue;
+            $state = self::stored((string)$id);
+            if (!is_array($state)) {
+                self::enqueue((string)$id); // recovers a hook failure after a confirmed local write.
+                $state = self::stored((string)$id);
+            }
+            if (!is_array($state)) continue;
+            if (($state['state'] ?? '') === 'pending') return self::deliver((string)$id);
+        }
+        return ['state'=>'idle'];
+    }
+    private static function deliver(string $id): array {
+        $lock = MSWPC_Store::lock('render-lead-' . $id, 30);
+        if (!$lock) return ['state'=>'busy'];
+        try {
+            $state = self::stored($id);
+            if (!is_array($state) || ($state['state'] ?? '') !== 'pending') return ['state'=>'not_pending'];
+            $raw = self::checked($state);
+            if ($raw === false) return ['state'=>'local_integrity_hold'];
+            $timestamp = (string)time();
+            $signature = 'v1=' . hash_hmac('sha256', $timestamp . '.' . $raw, MSWPC_RENDER_LEAD_SECRET);
+            $res = wp_safe_remote_post(MSWPC_RENDER_LEAD_ENDPOINT, [
+                'timeout'=>12, 'redirection'=>0, 'sslverify'=>true,
+                'reject_unsafe_urls'=>true, 'limit_response_size'=>2048,
+                'headers'=>['Content-Type'=>'application/json','X-MSW-Timestamp'=>$timestamp,
+                    'X-MSW-Signature'=>$signature], 'body'=>$raw
+            ]);
+            if (is_wp_error($res)) return ['state'=>'retry_same_event'];
+            $code = (int)wp_remote_retrieve_response_code($res);
+            if ($code === 409) {
+                $state['state'] = 'held_conflict';
+                MSWPC_Store::set_state(self::key($id), $state);
+                return ['state'=>'held_conflict'];
+            }
+            if ($code !== 200) return ['state'=>'retry_same_event'];
+            $receipt = json_decode((string)wp_remote_retrieve_body($res), true);
+            if (!is_array($receipt) || ($receipt['schema'] ?? '') !== 'msw.lead-receipt.v1'
+                || ($receipt['source'] ?? '') !== self::source() || ($receipt['external_id'] ?? '') !== $id
+                || ($receipt['stored'] ?? false) !== true || ($receipt['baza_readback_verified'] ?? false) !== true
+                || !is_string($receipt['body_sha256'] ?? null)
+                || !hash_equals($state['sha256'], $receipt['body_sha256'])) return ['state'=>'retry_same_event'];
+            $state['state'] = 'delivered';
+            unset($state['cipher']); // No second copy of customer details after the Baza ACK.
+            MSWPC_Store::set_state(self::key($id), $state);
+            $saved = self::stored($id);
+            return is_array($saved) && ($saved['state'] ?? '') === 'delivered'
+                && ($saved['sha256'] ?? '') === hash('sha256', $raw)
+                && !isset($saved['cipher']) ? ['state'=>'delivered_verified'] : ['state'=>'local_ack_uncertain'];
+        } finally { MSWPC_Store::unlock('render-lead-' . $id, $lock); }
+    }
+    /** COMBO cleanup should retain its record until this returns true. */
+    public static function acknowledged(string $id): bool {
+        $state = self::stored($id);
+        return is_array($state) && ($state['state'] ?? '') === 'delivered'
+            && is_string($state['sha256'] ?? null)
+            && preg_match('/\A[a-f0-9]{64}\z/D', $state['sha256']) === 1 && !isset($state['cipher']);
+    }
+    public static function requires_retention(string $id, int $created_at, string $origin): bool {
+        return self::configured() && $created_at >= MSWPC_RENDER_LEAD_START_AT
+            && $origin === untrailingslashit(home_url('/'))
+            && !self::acknowledged($id);
+    }
+}
