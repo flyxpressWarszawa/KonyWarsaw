@@ -74,6 +74,7 @@ class FormTest(unittest.TestCase):
             self.form.accept(self.raw(), now=NOW + 1)
         self.assertEqual(error.exception.status, 403)
         self.assertEqual(self.calls, [])
+        self.assertEqual(self.tokens, [])
 
     def test_invalid_proof_honeypot_and_missing_consent_never_send(self):
         for values in [dict(self.values, proof="0" * 64),
@@ -104,6 +105,10 @@ class FormTest(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         url = f"http://127.0.0.1:{server.server_port}/zgloszenie"
+        with urlopen(url.replace("/zgloszenie", "/health"), timeout=3) as response:
+            health = json.load(response)
+        self.assertEqual(health["public_form_enabled"], False)
+        self.assertEqual(health["public_form_live"], False)
         with self.assertRaises(HTTPError) as error:
             urlopen(url, timeout=3)
         self.assertEqual(error.exception.code, 404)
@@ -116,6 +121,10 @@ class FormTest(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         url = f"http://127.0.0.1:{server.server_port}"
+        with urlopen(url + "/health", timeout=3) as response:
+            health = json.load(response)
+        self.assertEqual(health["public_form_enabled"], True)
+        self.assertEqual(health["public_form_live"], True)
         with urlopen(url + "/zgloszenie", timeout=3) as response:
             page = response.read().decode()
         values = fields(page)
@@ -160,3 +169,4 @@ class FormTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
