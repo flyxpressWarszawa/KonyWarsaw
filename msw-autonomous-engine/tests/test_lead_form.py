@@ -52,6 +52,15 @@ class FormTest(unittest.TestCase):
     def raw(self, values=None):
         return urlencode(values or self.values).encode()
 
+    def test_processor_disclosure_precedes_consent(self):
+        page = self.form.page(now=NOW)
+        disclosure = page.index("Formularz jest obsługiwany technicznie przez Render")
+        consent = page.index("name='consent'")
+        self.assertLess(disclosure, consent)
+        self.assertIn("Cloudflare Turnstile (ochrona przed spamem)", page)
+        self.assertIn("prywatnej Bazy MSW", page)
+        self.assertIn("rel='noopener noreferrer'", page)
+
     def test_receipt_only_after_matching_readback_and_exact_retry(self):
         self.form.test_only = False
         first = self.form.accept(self.raw(), now=NOW + 1)
