@@ -11,7 +11,7 @@ from pathlib import Path
 tasks = types.ModuleType('msw_engine.tasks')
 tasks.TaskError = type('TaskError', (Exception,), {})
 tasks.dispatch = lambda *args: None
-tasks.handlers = lambda: {}
+tasks.handlers = lambda: {'test.kind': None}
 sys.modules.setdefault('msw_engine.tasks', tasks)
 lifecycle = types.ModuleType('msw_engine.lifecycle')
 lifecycle.drain_requested = lambda *args: False
@@ -20,6 +20,7 @@ lifecycle.write_status = lambda *args: None
 sys.modules.setdefault('msw_engine.lifecycle', lifecycle)
 
 from msw_engine.runner import Journal, Worker
+from msw_engine.client import TransportError
 
 
 class Client:
@@ -78,6 +79,28 @@ class TerminalConflictTest(unittest.TestCase):
         with self.journal.connect() as db:
             state = db.execute('SELECT state FROM receipts').fetchone()['state']
         self.assertEqual(state, 'readback_deferred')
+
+    def test_same_job_is_not_executed_again_after_conflict(self):
+        raw = '{}'
+        digest = hashlib.sha256(raw.encode()).hexdigest()
+        with self.journal.connect() as db:
+            db.execute("UPDATE receipts SET state='remote_terminal_conflict',payload_sha256=?", (digest,))
+        worker = self.worker({})
+        job = {'id': 'job-1', 'payload_sha256': digest, 'payload': raw,
+               'kind': 'test.kind'}
+        with self.assertRaisesRegex(TransportError, 'remote_terminal_conflict'):
+            worker.execute(job, 'new-lease')
+        self.assertEqual(worker.client.calls, [])
+
+    def test_matching_terminal_receipt_is_acknowledged_normally(self):
+        worker = self.worker(dict(id='job-1', state='failed',
+                                  payload_sha256='a' * 64,
+                                  result_sha256=self.receipt['result_sha256']))
+        response = worker.acknowledge(self.receipt)
+        self.assertTrue(response['server_ack_verified'])
+        with self.journal.connect() as db:
+            state = db.execute('SELECT state FROM receipts').fetchone()['state']
+        self.assertEqual(state, 'acknowledged')
 
 
 if __name__ == '__main__':
