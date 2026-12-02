@@ -47,7 +47,7 @@ class LeadProxy:
         except DeliveryUnavailable:
             raise IntakeError("delivery_unavailable_retry_same_event", 503) from None
         digest = hashlib.sha256(raw).hexdigest()
-        if (receipt.get("schema") != "msw.lead-delivery.v1" or receipt.get("stored") is not True
+        if (not isinstance(receipt, dict) or receipt.get("schema") != "msw.lead-delivery.v1" or receipt.get("stored") is not True
                 or receipt.get("readback_verified") is not True or receipt.get("source") != event["source"]
                 or receipt.get("external_id") != event["external_id"] or receipt.get("body_sha256") != digest
                 or not isinstance(receipt.get("lead_id"), str)
@@ -141,4 +141,3 @@ if __name__ == "__main__":
                                                                     os.environ["MSW_TURNSTILE_HOSTNAME"]),
                                      test_only=os.environ.get("MSW_PUBLIC_FORM_LIVE") != "1")
     create_server(proxy, int(os.environ.get("PORT", "10000")), public_form=public_form).serve_forever()
-
