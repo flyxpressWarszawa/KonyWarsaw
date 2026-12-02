@@ -9,6 +9,7 @@ if (!defined('ABSPATH')) { exit; }
 
 final class MSWPC_Render_Lead_Bridge {
     private const PREFIX = 'render_lead_v1_';
+    private const CURSOR_KEY = 'render_lead_v1_scan_cursor';
     private const SOURCES = ['mobilny-serwis-warszawa.pl', 'wideodom.eu'];
 
     private static function enabled(): bool {
@@ -88,9 +89,22 @@ final class MSWPC_Render_Lead_Bridge {
     /** At most one outbound attempt per existing cron tick. Unknown outcome stays pending. */
     public static function tick(): array {
         if (!self::configured()) return ['state'=>'disabled'];
-        // A short bounded scan is sufficient for the opt-in pilot; it is not a fleet migration.
-        $ids = array_keys(array_slice(MSWPC_Leads38::index(), -50, null, true));
-        foreach ($ids as $id) {
+        // Scan at most 50 records per tick, rotating across the whole local index.
+        // A fixed last-50 window can permanently strand an older pending lead.
+        $ids = array_keys(MSWPC_Leads38::index());
+        $total = count($ids);
+        if ($total === 0) return ['state'=>'idle'];
+        $cursor = MSWPC_Store::get_state(self::CURSOR_KEY, null);
+        $previous = is_array($cursor) && is_string($cursor['last_id'] ?? null)
+            ? array_search($cursor['last_id'], $ids, true) : false;
+        $start = $previous !== false ? ($previous + 1) % $total
+            : (is_array($cursor) && is_int($cursor['next_index'] ?? null)
+                && $cursor['next_index'] >= 0 ? $cursor['next_index'] % $total : max(0, $total - 50));
+        $scanned = null;
+        for ($offset = 0; $offset < min(50, $total); $offset++) {
+            $position = ($start + $offset) % $total;
+            $id = $ids[$position];
+            $scanned = ['last_id'=>(string)$id, 'next_index'=>($position + 1) % $total];
             if (!self::valid_id((string)$id)) continue;
             $state = self::stored((string)$id);
             if (!is_array($state)) {
@@ -99,9 +113,17 @@ final class MSWPC_Render_Lead_Bridge {
             }
             if (!is_array($state)) continue;
             if (($state['state'] ?? '') === 'pending'
-                && (int)($state['next_attempt_at'] ?? 0) <= time()) return self::deliver((string)$id);
+                && (int)($state['next_attempt_at'] ?? 0) <= time()) {
+                if (!self::save_cursor($scanned)) return ['state'=>'cursor_uncertain'];
+                return self::deliver((string)$id);
+            }
         }
+        if ($scanned !== null && !self::save_cursor($scanned)) return ['state'=>'cursor_uncertain'];
         return ['state'=>'idle'];
+    }
+    private static function save_cursor(array $cursor): bool {
+        MSWPC_Store::set_state(self::CURSOR_KEY, $cursor);
+        return MSWPC_Store::get_state(self::CURSOR_KEY, null) === $cursor;
     }
     private static function deliver(string $id): array {
         $lock = MSWPC_Store::lock('render-lead-' . $id, 30);
