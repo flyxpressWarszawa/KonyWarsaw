@@ -46,6 +46,24 @@ class ProxyTest(unittest.TestCase):
             self.proxy.accept(self.raw, self.stamp, self.signature)
         self.assertEqual(raised.exception.status, 503)
 
+    def test_health_boot_id_is_stable_within_running_process(self):
+        server = create_server(self.proxy, 0, host="127.0.0.1")
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}/health"
+        with urlopen(url, timeout=3) as response:
+            first = json.load(response)
+        with urlopen(url, timeout=3) as response:
+            second = json.load(response)
+        self.assertEqual(first["state"], "ready")
+        self.assertFalse(first["public_form_enabled"])
+        self.assertFalse(first["public_form_live"])
+        self.assertRegex(first["process_boot_id"], r"^[a-f0-9]{16}$")
+        self.assertEqual(first["process_boot_id"], second["process_boot_id"])
+        self.assertGreaterEqual(second["process_uptime_seconds"], first["process_uptime_seconds"])
+
     def test_retry_same_body_gets_http_ack_only_after_verified_baza_receipt(self):
         server = create_server(self.proxy, 0, host="127.0.0.1")
         thread = threading.Thread(target=server.serve_forever, daemon=True)
