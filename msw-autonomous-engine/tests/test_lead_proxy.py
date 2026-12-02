@@ -9,11 +9,22 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from msw_engine.lead_delivery import DeliveryConflict, DeliveryUnavailable
-from msw_engine.lead_proxy import LeadProxy, create_server
+from msw_engine.lead_proxy import LeadProxy, create_server, load_source_secrets
 from test_lead_intake import SECRET, event, signed
 
 
 class ProxyTest(unittest.TestCase):
+    def test_scoped_combo_secret_overlay_preserves_other_sources(self):
+        original = {"mobilny-serwis-warszawa.pl": "a" * 40, "wideodom.eu": "b" * 40}
+        env = {"MSW_INTAKE_SECRETS_JSON": json.dumps(original)}
+        self.assertEqual(load_source_secrets(env), original)
+        env["MSW_COMBO_LEAD_SECRET"] = "c" * 48
+        self.assertEqual(load_source_secrets(env), {
+            "mobilny-serwis-warszawa.pl": "c" * 48, "wideodom.eu": "b" * 40})
+        env["MSW_COMBO_LEAD_SECRET"] = "short"
+        with self.assertRaisesRegex(ValueError, "combo_secret_invalid"):
+            load_source_secrets(env)
+
     def setUp(self):
         self.calls = []
         self.result = None
