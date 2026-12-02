@@ -1,0 +1,31 @@
+--- a/msw-portal-combo.php
++++ b/msw-portal-combo.php
+@@ -72,6 +72,12 @@
+ register_activation_hook(__FILE__, ['MSWPC_AI69_Core','install']);
+ register_activation_hook(__FILE__, ['MSWPC_AI80_LLM','install']);
+ MSWPC_Core::boot();
++// Optional signed lead mirror; dispatch uses the existing COMBO cron.
++$render_lead_bridge = MSWPC_DIR . 'includes/class-render-lead-bridge.php';
++if (is_file($render_lead_bridge)) {
++    require_once $render_lead_bridge;
++    add_action(MSWPC_Core::CRON, ['MSWPC_Render_Lead_Bridge','tick'], 86);
++}
+ MSWPC_Satellite53::boot();
+ MSWPC_Unified56::boot();
+ MSWPC_Unified57::boot();
+--- a/includes/class-leads38.php
++++ b/includes/class-leads38.php
+@@ -460,6 +460,13 @@
+                 if($at>time()-self::RETENTION_DAYS*DAY_IN_SECONDS)continue;
+                 $r=self::load($id);
+                 if(is_array($r) && !in_array($r['state'],['telegram_confirmed','hub_confirmed'],true))continue;
++                // Keep an opted-in lead until Baza has independently acknowledged it.
++                $bridge_state=MSWPC_Store::get_state('render_lead_v1_'.$id,null);
++                if(is_array($bridge_state) && ($bridge_state['state']??'')!=='delivered')continue;
++                if(class_exists('MSWPC_Render_Lead_Bridge',false) &&
++                    MSWPC_Render_Lead_Bridge::requires_retention($id,
++                        is_array($r)?(int)($r['created_at']??0):(int)$at,
++                        is_array($r)?(string)($r['source']??''):untrailingslashit(home_url('/'))))continue;
+                 $wpdb->delete(MSWPC_Store::table('state'),['state_key'=>self::record_key($id)],['%s']);
+                 unset($idx[$id]);$removed++;
+             }
