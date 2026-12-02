@@ -7,15 +7,6 @@ on:
       - 'msw-autonomous-engine/msw_engine/lead_delivery.py'
       - 'msw-autonomous-engine/tests/test_lead_delivery.py'
       - '.github/workflows/render-lead-intake-tests.yml'
-  push:
-    branches:
-      - 'codex/render-lead-intake-*'
-    paths:
-      - 'msw-autonomous-engine/msw_engine/lead_intake.py'
-      - 'msw-autonomous-engine/tests/test_lead_intake.py'
-      - 'msw-autonomous-engine/msw_engine/lead_delivery.py'
-      - 'msw-autonomous-engine/tests/test_lead_delivery.py'
-      - '.github/workflows/render-lead-intake-tests.yml'
 permissions:
   contents: read
 jobs:
