@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import threading
 import time
 
 
@@ -170,7 +171,13 @@ def create_server(directory: Path, secrets: dict[str, str], port: int, *, host: 
 
 
 def serve(directory: Path, secrets: dict[str, str], port: int) -> None:
-    create_server(directory, secrets, port).serve_forever()
+    server = create_server(directory, secrets, port)
+    if os.environ.get("MSW_LEAD_BAZA_DELIVERY_ENABLED") == "1":
+        from .lead_delivery import optional_pump
+        inbox = LeadInbox(directory, secrets)
+        threading.Thread(target=optional_pump, args=(inbox, lambda: False), daemon=True,
+                         name="msw-lead-delivery").start()
+    server.serve_forever()
 
 
 if __name__ == "__main__":

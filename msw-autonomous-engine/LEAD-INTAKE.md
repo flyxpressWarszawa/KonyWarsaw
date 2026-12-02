@@ -31,3 +31,13 @@ adapter with a separate delivery journal, matching Baza readback, retries that
 reuse the source identity, a test with a non-customer synthetic event, and a
 rollback to the previous form destination. Until then, no live client lead is
 routed here and no job, message or payment is created from this database.
+
+The opt-in delivery module uses the separate `MSW_LEAD_BAZA_SECRET`, signs the
+exact stored body again for `/api/finance/ingest`, and accepts only a matching
+`msw.lead-delivery.v1` Baza receipt. A timeout keeps the original event for a
+safe idempotent retry; an explicit identity conflict is held. It starts only
+with `MSW_LEAD_BAZA_DELIVERY_ENABLED=1`, after the Baza endpoint and service
+authorization have passed a synthetic end-to-end test. The private Baza Site
+may also require a Sites service authorization token; a temporary bypass token
+is not an unattended long-term credential. Delivery remains off until a durable
+authorized route is verified.
