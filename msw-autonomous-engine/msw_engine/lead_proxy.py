@@ -11,10 +11,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import re
+import secrets
 import time
 
 from .lead_delivery import BazaSender, DeliveryConflict, DeliveryUnavailable
 from .lead_intake import IntakeError, MAX_BODY, _event
+
+PROCESS_BOOT_ID = secrets.token_hex(8)
+PROCESS_BOOT_MONOTONIC = time.monotonic()
 
 
 class LeadProxy:
@@ -64,7 +68,9 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                 return self.reply(200, {"state": "ready",
                                         "public_form_enabled": public_form is not None,
                                         "public_form_live": public_form is not None
-                                            and not public_form.test_only})
+                                            and not public_form.test_only,
+                                        "process_boot_id": PROCESS_BOOT_ID,
+                                        "process_uptime_seconds": round(time.monotonic() - PROCESS_BOOT_MONOTONIC, 2)})
             if self.path == "/zgloszenie" and public_form is not None:
                 return self.reply_html(200, public_form.page())
             self.reply(404, {"error": "not_found"})
