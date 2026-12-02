@@ -12,7 +12,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-OVERLAY = Path("/tmp/msw-aux-seo/hermes-chat-staging/overlay-v7-repinned-a4dea/overlay_launcher.py")
+OVERLAY = Path("/tmp/msw-aux-seo/hermes-chat-staging/overlay-v7-repinned-71e953/overlay_launcher.py")
 OVERLAY_MODULES = {
     "msw_engine.github_chat_queue", "msw_engine.github_chat_receipt_audit",
     "msw_engine.github_queue_hermes_stage", "msw_engine.github_queue_staging",
