@@ -50,3 +50,26 @@ exact body. This variant needs a durable sender outbox; it never promises to
 hold events on the ephemeral Render filesystem. Render Free web services can
 spin down, so a paid always-on plan or a different always-on route is required
 for a production form with the expected availability. No live forms use it yet.
+
+## No-new-cost direct form candidate
+
+The existing Free Render web service can host `GET /zgloszenie` and
+`POST /v1/public-leads` on the same stateless proxy. This route is **off by
+default**. To enable it, set `MSW_PUBLIC_FORM_ENABLED=1`,
+`MSW_PUBLIC_FORM_SECRET` (random 32+ characters),
+`MSW_TURNSTILE_SITE_KEY`, `MSW_TURNSTILE_SECRET`,
+`MSW_TURNSTILE_HOSTNAME` (the exact Render host) and
+`MSW_PRIVACY_URL` (verified HTTPS privacy page) only in Render environment
+settings. The existing `MSW_INTAKE_SECRETS_JSON` must include
+`mobilny-serwis-warszawa.pl`. Never put these values in Git or the page.
+
+The form uses an HMAC-bound submission identity, consent, honeypot, bounded
+fields and server-side Cloudflare Turnstile verification of success, hostname
+and action. A retry sends the same event identity and exact normalized body.
+The server returns success only after matching Baza D1 write/readback; Baza
+unavailable means HTTP 503 with the form still displayed for retry, and a
+changed payload under the same ID means 409. No messages, jobs or payments are
+created by this route. A closed browser during a 503 can lose an unacknowledged
+submission, and the Free service may sleep or hit quotas: do not claim a
+guaranteed intake SLA. Before routing real clients, verify the privacy link,
+Turnstile widget, cold start, 503 UX and a synthetic write/readback/cleanup.
