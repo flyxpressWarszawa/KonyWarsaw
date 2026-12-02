@@ -25,9 +25,10 @@ def signed(event, secret=SECRET, timestamp=TIME):
     return raw, stamp, signature
 
 
-def event(source="central", ident="form-123"):
+def event(source="mobilny-serwis-warszawa.pl", ident="form-123"):
     return {"schema": "msw.lead.v1", "source": source, "external_id": ident,
-            "contact": {"phone": "+48123456789", "email": ""}, "description": "Awaria bramy",
+            "contact": {"phone": "+48123456789", "email": ""}, "client_name": "Klient testowy",
+            "service": "Serwis bramy", "location": "Warszawa", "description": "Awaria bramy",
             "contact_permission": True}
 
 
@@ -36,7 +37,7 @@ class IntakeTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.directory = Path(self.tmp.name)
-        self.secrets = {"central": SECRET, "wideodom.eu": "satellite-secret-with-more-than-32-characters"}
+        self.secrets = {"mobilny-serwis-warszawa.pl": SECRET, "wideodom.eu": "satellite-secret-with-more-than-32-characters"}
         self.inbox = LeadInbox(self.directory, self.secrets)
 
     def accept(self, value=None, *, source_secret=SECRET):
@@ -85,7 +86,7 @@ class IntakeTest(unittest.TestCase):
             self.accept(invalid)
 
     def test_duplicate_json_key_rejected_before_hmac_acceptance(self):
-        raw = b'{"schema":"msw.lead.v1","source":"central","source":"wideodom.eu"}'
+        raw = b'{"schema":"msw.lead.v1","source":"mobilny-serwis-warszawa.pl","source":"wideodom.eu"}'
         stamp = str(TIME)
         sig = "v1=" + hmac.new(SECRET.encode(), stamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
         with self.assertRaises(IntakeError) as error:

@@ -44,7 +44,8 @@ def _event(raw: bytes) -> dict:
     except (UnicodeDecodeError, ValueError):
         raise IntakeError("invalid_json", 400) from None
     if not isinstance(event, dict) or set(event) != {
-        "schema", "source", "external_id", "contact", "description", "contact_permission"
+        "schema", "source", "external_id", "contact", "client_name", "service",
+        "location", "description", "contact_permission"
     } or event["schema"] != "msw.lead.v1":
         raise IntakeError("invalid_schema", 400)
     source, ident = event["source"], event["external_id"]
@@ -60,6 +61,12 @@ def _event(raw: bytes) -> dict:
         raise IntakeError("invalid_contact", 400)
     if not phone.strip() and not email.strip():
         raise IntakeError("contact_required", 400)
+    if not isinstance(event["client_name"], str) or not 1 <= len(event["client_name"].strip()) <= 180:
+        raise IntakeError("invalid_client_name", 400)
+    if not isinstance(event["service"], str) or not 1 <= len(event["service"].strip()) <= 240:
+        raise IntakeError("invalid_service", 400)
+    if not isinstance(event["location"], str) or len(event["location"]) > 220:
+        raise IntakeError("invalid_location", 400)
     if not isinstance(event["description"], str) or not 1 <= len(event["description"].strip()) <= 4000:
         raise IntakeError("invalid_description", 400)
     if event["contact_permission"] is not True:

@@ -8,14 +8,14 @@ can point to it. Do not mount the worker's live receipt journal as a second writ
 The receiver accepts `POST /v1/leads` with a UTF-8 JSON body under 16 KiB:
 
 ```json
-{"schema":"msw.lead.v1","source":"central","external_id":"stable-form-id","contact":{"phone":"+48123456789","email":""},"description":"Opis usługi","contact_permission":true}
+{"schema":"msw.lead.v1","source":"mobilny-serwis-warszawa.pl","external_id":"stable-form-id","contact":{"phone":"+48123456789","email":""},"client_name":"Klient","service":"Serwis bramy","location":"Warszawa","description":"Opis usterki","contact_permission":true}
 ```
 
 Only configured sources can submit. `X-MSW-Timestamp` is Unix seconds, within
 five minutes of the receiver clock. `X-MSW-Signature` is `v1=` followed by the
 lowercase SHA-256 HMAC of `timestamp + "." + exact request body`, with the
 source's secret. Supply the source and secret only through the Render secret
-`MSW_INTAKE_SECRETS_JSON`; allowlist `central` and one satellite first. The
+`MSW_INTAKE_SECRETS_JSON`; allowlist the central domain and one satellite first. The
 body's `source` participates in the signature. Never log the body or headers.
 
 One `(source, external_id)` stores one exact body digest. An identical signed
