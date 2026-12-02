@@ -61,7 +61,10 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
 
         def do_GET(self):
             if self.path == "/health":
-                return self.reply(200, {"state": "ready"})
+                return self.reply(200, {"state": "ready",
+                                        "public_form_enabled": public_form is not None,
+                                        "public_form_live": public_form is not None
+                                            and not public_form.test_only})
             if self.path == "/zgloszenie" and public_form is not None:
                 return self.reply_html(200, public_form.page())
             self.reply(404, {"error": "not_found"})
@@ -132,3 +135,4 @@ if __name__ == "__main__":
                                                                     os.environ["MSW_TURNSTILE_HOSTNAME"]),
                                      test_only=os.environ.get("MSW_PUBLIC_FORM_LIVE") != "1")
     create_server(proxy, int(os.environ.get("PORT", "10000")), public_form=public_form).serve_forever()
+
