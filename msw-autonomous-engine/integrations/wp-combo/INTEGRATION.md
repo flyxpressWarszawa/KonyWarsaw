@@ -34,6 +34,7 @@ Integration in the actual COMBO release, after checking the satellite preimage:
 The module does not run without the constants and integration hooks. The bounded
 cron scan covers the newest 50 COMBO records only as a hook-failure recovery path;
 capacity and cleanup need production proof before a wider rollout. A 503 or
-uncertain transport leaves the exact encrypted body pending, while a 409 holds it
+uncertain transport leaves the exact encrypted body pending with bounded 1–30 minute
+backoff, while a 409 holds it
 for review. A verified ACK removes the second copy of customer details, retaining
 only a digest tombstone. No customer messages are sent by this bridge.

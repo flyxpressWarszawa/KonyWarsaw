@@ -67,7 +67,8 @@ final class MSWPC_Render_Lead_Bridge {
             if (!is_string($raw) || strlen($raw) > 16384) return false;
             $cipher = MSWPC_Store::seal($raw);
             if (is_wp_error($cipher)) return false;
-            $state = ['sha256'=>hash('sha256', $raw), 'cipher'=>$cipher, 'state'=>'pending'];
+            $state = ['sha256'=>hash('sha256', $raw), 'cipher'=>$cipher, 'state'=>'pending',
+                'attempts'=>0, 'next_attempt_at'=>0];
             MSWPC_Store::set_state(self::key($id), $state);
             $saved = self::stored($id);
             return is_array($saved) && self::checked($saved) === $raw;
@@ -92,7 +93,8 @@ final class MSWPC_Render_Lead_Bridge {
                 $state = self::stored((string)$id);
             }
             if (!is_array($state)) continue;
-            if (($state['state'] ?? '') === 'pending') return self::deliver((string)$id);
+            if (($state['state'] ?? '') === 'pending'
+                && (int)($state['next_attempt_at'] ?? 0) <= time()) return self::deliver((string)$id);
         }
         return ['state'=>'idle'];
     }
@@ -112,20 +114,20 @@ final class MSWPC_Render_Lead_Bridge {
                 'headers'=>['Content-Type'=>'application/json','X-MSW-Timestamp'=>$timestamp,
                     'X-MSW-Signature'=>$signature], 'body'=>$raw
             ]);
-            if (is_wp_error($res)) return ['state'=>'retry_same_event'];
+            if (is_wp_error($res)) return self::defer($id, $state);
             $code = (int)wp_remote_retrieve_response_code($res);
             if ($code === 409) {
                 $state['state'] = 'held_conflict';
                 MSWPC_Store::set_state(self::key($id), $state);
                 return ['state'=>'held_conflict'];
             }
-            if ($code !== 200) return ['state'=>'retry_same_event'];
+            if ($code !== 200) return self::defer($id, $state);
             $receipt = json_decode((string)wp_remote_retrieve_body($res), true);
             if (!is_array($receipt) || ($receipt['schema'] ?? '') !== 'msw.lead-receipt.v1'
                 || ($receipt['source'] ?? '') !== self::source() || ($receipt['external_id'] ?? '') !== $id
                 || ($receipt['stored'] ?? false) !== true || ($receipt['baza_readback_verified'] ?? false) !== true
                 || !is_string($receipt['body_sha256'] ?? null)
-                || !hash_equals($state['sha256'], $receipt['body_sha256'])) return ['state'=>'retry_same_event'];
+                || !hash_equals($state['sha256'], $receipt['body_sha256'])) return self::defer($id, $state);
             $state['state'] = 'delivered';
             unset($state['cipher']); // No second copy of customer details after the Baza ACK.
             MSWPC_Store::set_state(self::key($id), $state);
@@ -134,6 +136,13 @@ final class MSWPC_Render_Lead_Bridge {
                 && ($saved['sha256'] ?? '') === hash('sha256', $raw)
                 && !isset($saved['cipher']) ? ['state'=>'delivered_verified'] : ['state'=>'local_ack_uncertain'];
         } finally { MSWPC_Store::unlock('render-lead-' . $id, $lock); }
+    }
+    private static function defer(string $id, array $state): array {
+        $attempts = min(20, (int)($state['attempts'] ?? 0) + 1);
+        $state['attempts'] = $attempts;
+        $state['next_attempt_at'] = time() + min(1800, 60 * (2 ** min(5, $attempts - 1)));
+        MSWPC_Store::set_state(self::key($id), $state); // Exact cipher/body remains unchanged.
+        return ['state'=>'retry_same_event'];
     }
     /** COMBO cleanup should retain its record until this returns true. */
     public static function acknowledged(string $id): bool {

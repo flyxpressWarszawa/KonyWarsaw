@@ -53,6 +53,8 @@ require dirname(__DIR__) . '/class-render-lead-bridge.php';
 check(MSWPC_Render_Lead_Bridge::enqueue($id), 'enqueue failed');
 check(MSWPC_Render_Lead_Bridge::requires_retention($id, 120, 'https://wideodom.eu'), 'pending must be retained');
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'retry_same_event', '503 must stay pending');
+check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'idle', 'outage retry ignored backoff');
+MSWPC_Store::$state['render_lead_v1_' . $id]['next_attempt_at'] = 0; // clock advanced
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'delivered_verified', 'matching readback required');
 check(count($GLOBALS['sent']) === 2 && $GLOBALS['sent'][0] === $GLOBALS['sent'][1], 'retry changed body');
 check(MSWPC_Render_Lead_Bridge::acknowledged($id), 'ack not stored');
@@ -64,6 +66,7 @@ check(MSWPC_Render_Lead_Bridge::enqueue($other), 'second enqueue failed');
 $GLOBALS['responses'] = ['mismatch', 409];
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'retry_same_event', 'mismatched receipt was acked');
 check(!MSWPC_Render_Lead_Bridge::acknowledged($other), 'mismatch became terminal');
+MSWPC_Store::$state['render_lead_v1_' . $other]['next_attempt_at'] = 0; // clock advanced
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'held_conflict', 'conflict not held');
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'idle', 'conflict was resent');
 echo "bridge test PASS\n";
