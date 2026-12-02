@@ -65,8 +65,9 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(str(raised.exception), "delivery_unverified_retry_same_event")
         self.assertEqual(self.calls, [self.raw])
 
-    def test_health_boot_id_is_stable_within_running_process(self):
-        server = create_server(self.proxy, 0, host="127.0.0.1")
+    def test_health_reports_combo_overlay_without_exposing_secret(self):
+        server = create_server(self.proxy, 0, host="127.0.0.1",
+                               combo_secret_overlay_configured=True)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.server_close)
@@ -77,11 +78,13 @@ class ProxyTest(unittest.TestCase):
         with urlopen(url, timeout=3) as response:
             second = json.load(response)
         self.assertEqual(first["state"], "ready")
+        self.assertTrue(first["combo_secret_overlay_configured"])
         self.assertFalse(first["public_form_enabled"])
         self.assertFalse(first["public_form_live"])
         self.assertRegex(first["process_boot_id"], r"^[a-f0-9]{16}$")
         self.assertEqual(first["process_boot_id"], second["process_boot_id"])
         self.assertGreaterEqual(second["process_uptime_seconds"], first["process_uptime_seconds"])
+        self.assertNotIn("c" * 48, json.dumps(first))
 
     def test_retry_same_body_gets_http_ack_only_after_verified_baza_receipt(self):
         server = create_server(self.proxy, 0, host="127.0.0.1")
@@ -107,3 +110,4 @@ class ProxyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
