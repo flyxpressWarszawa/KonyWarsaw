@@ -1,5 +1,18 @@
 --- a/msw-portal-combo.php
 +++ b/msw-portal-combo.php
+@@ -17,6 +17,12 @@
+ define('MSWPC_DISABLE_PUBLIC_FLOATING_UI', true);
+ define('MSWPC_PRESERVE_EXISTING_PORTAL_ON_UPDATE', true);
+ define('MSWPC_FILE', __FILE__);
+ define('MSWPC_DIR', plugin_dir_path(__FILE__));
++// Optional COMBO key stays outside the web root and repository.
++$mswpc_lead_private = dirname(ABSPATH, 2) . '/msw-private-temp/msw-combo-lead-config.php';
++if (basename(dirname(ABSPATH)) === 'public_html' && is_file($mswpc_lead_private)) {
++    require_once $mswpc_lead_private;
++}
++unset($mswpc_lead_private);
+ define('MSWPC_URL', plugin_dir_url(__FILE__));
+ // Load the layout guard before any COMBO activation/bootstrap handler can run.
 @@ -72,6 +72,12 @@
  register_activation_hook(__FILE__, ['MSWPC_AI69_Core','install']);
  register_activation_hook(__FILE__, ['MSWPC_AI80_LLM','install']);
