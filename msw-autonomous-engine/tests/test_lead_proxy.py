@@ -46,6 +46,14 @@ class ProxyTest(unittest.TestCase):
             self.proxy.accept(self.raw, self.stamp, self.signature)
         self.assertEqual(raised.exception.status, 503)
 
+    def test_non_object_baza_response_is_retryable(self):
+        self.result = []
+        with self.assertRaises(ValueError) as raised:
+            self.proxy.accept(self.raw, self.stamp, self.signature)
+        self.assertEqual(raised.exception.status, 503)
+        self.assertEqual(str(raised.exception), "delivery_unverified_retry_same_event")
+        self.assertEqual(self.calls, [self.raw])
+
     def test_health_boot_id_is_stable_within_running_process(self):
         server = create_server(self.proxy, 0, host="127.0.0.1")
         thread = threading.Thread(target=server.serve_forever, daemon=True)
