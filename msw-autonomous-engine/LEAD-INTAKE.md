@@ -73,3 +73,12 @@ created by this route. A closed browser during a 503 can lose an unacknowledged
 submission, and the Free service may sleep or hit quotas: do not claim a
 guaranteed intake SLA. Before routing real clients, verify the privacy link,
 Turnstile widget, cold start, 503 UX and a synthetic write/readback/cleanup.
+
+Enabling `MSW_PUBLIC_FORM_ENABLED=1` alone exposes only a synthetic test mode:
+the form rejects customer details with 403. Only the exact fake identity
+`Próba techniczna` / `probe@example.invalid` without a phone is accepted,
+using a `probe-*` identity for the scoped Baza cleanup route. A separate
+`MSW_PUBLIC_FORM_LIVE=1` is required for customer submissions. Do not set
+the live flag until privacy disclosure for Render/Turnstile, widget behavior,
+cold-start and retry evidence are complete. No customer form is linked to
+this pilot.
