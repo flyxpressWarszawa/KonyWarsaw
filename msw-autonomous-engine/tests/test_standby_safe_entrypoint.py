@@ -42,7 +42,7 @@ class StandbyEntrypointTests(TestCase):
             for item in data["staging_overlay_verification"]["selected_modules"].values():
                 if item["source"] == "overlay":
                     item["origin"] = item["origin"].replace(
-                        "/tmp/msw-aux-seo/hermes-chat-staging/overlay-v7-repinned-a4dea", root)
+                        "/tmp/msw-aux-seo/hermes-chat-staging/overlay-v7-repinned-71e953", root)
             entry.subprocess.run.return_value.stdout = json.dumps(data)
             entry.OVERLAY.write_text("# existing launcher")
             self.assertEqual(entry.main(), 0)
@@ -61,7 +61,7 @@ class StandbyEntrypointTests(TestCase):
             for item in selected.values():
                 if item["source"] == "overlay":
                     item["origin"] = item["origin"].replace(
-                        "/tmp/msw-aux-seo/hermes-chat-staging/overlay-v7-repinned-a4dea", root)
+                        "/tmp/msw-aux-seo/hermes-chat-staging/overlay-v7-repinned-71e953", root)
             result.stdout = json.dumps(payload)
             with mock.patch.object(entry.subprocess, "run", return_value=result):
                 self.assertEqual(entry.main(), 78)
@@ -102,7 +102,7 @@ class StandbyEntrypointTests(TestCase):
                 for item in payload["staging_overlay_verification"]["selected_modules"].values():
                     if item["source"] == "overlay":
                         item["origin"] = item["origin"].replace(
-                            "/tmp/msw-aux-seo/hermes-chat-staging/overlay-v7-repinned-a4dea", root)
+                            "/tmp/msw-aux-seo/hermes-chat-staging/overlay-v7-repinned-71e953", root)
                 result.stdout = json.dumps(payload)
                 with mock.patch.object(entry.subprocess, "run", return_value=result):
                     self.assertEqual(entry.main(), 78)
@@ -132,7 +132,7 @@ class StandbyEntrypointTests(TestCase):
                 for item in payload["staging_overlay_verification"]["selected_modules"].values():
                     if item["source"] == "overlay":
                         item["origin"] = item["origin"].replace(
-                            "/tmp/msw-aux-seo/hermes-chat-staging/overlay-v7-repinned-a4dea", root)
+                            "/tmp/msw-aux-seo/hermes-chat-staging/overlay-v7-repinned-71e953", root)
                 result.stdout = json.dumps(payload)
                 with mock.patch.object(entry.subprocess, "run", return_value=result):
                     self.assertEqual(entry.main(), 78)
