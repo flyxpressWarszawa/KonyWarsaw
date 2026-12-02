@@ -8,6 +8,8 @@ on:
       - 'msw-autonomous-engine/tests/test_lead_delivery.py'
       - 'msw-autonomous-engine/msw_engine/lead_proxy.py'
       - 'msw-autonomous-engine/tests/test_lead_proxy.py'
+      - 'msw-autonomous-engine/msw_engine/lead_form.py'
+      - 'msw-autonomous-engine/tests/test_lead_form.py'
       - 'msw-autonomous-engine/integrations/wp-combo/**'
       - '.github/workflows/render-lead-intake-tests.yml'
   # GitHub App commits do not reliably emit a PR synchronize workflow in this
@@ -22,6 +24,8 @@ on:
       - 'msw-autonomous-engine/tests/test_lead_delivery.py'
       - 'msw-autonomous-engine/msw_engine/lead_proxy.py'
       - 'msw-autonomous-engine/tests/test_lead_proxy.py'
+      - 'msw-autonomous-engine/msw_engine/lead_form.py'
+      - 'msw-autonomous-engine/tests/test_lead_form.py'
       - 'msw-autonomous-engine/integrations/wp-combo/**'
       - '.github/workflows/render-lead-intake-tests.yml'
 permissions:
@@ -38,7 +42,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m py_compile msw_engine/lead_intake.py msw_engine/lead_delivery.py msw_engine/lead_proxy.py
+      - run: python -m py_compile msw_engine/lead_intake.py msw_engine/lead_delivery.py msw_engine/lead_proxy.py msw_engine/lead_form.py
       - run: python -m unittest discover -s tests -p 'test_lead_*.py' -v
   combo-bridge:
     runs-on: ubuntu-24.04
