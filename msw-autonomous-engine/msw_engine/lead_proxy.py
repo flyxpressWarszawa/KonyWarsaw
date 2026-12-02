@@ -129,5 +129,6 @@ if __name__ == "__main__":
                                      site_key=os.environ["MSW_TURNSTILE_SITE_KEY"],
                                      privacy_url=os.environ["MSW_PRIVACY_URL"],
                                      verify_human=TurnstileVerifier(os.environ["MSW_TURNSTILE_SECRET"],
-                                                                    os.environ["MSW_TURNSTILE_HOSTNAME"]))
+                                                                    os.environ["MSW_TURNSTILE_HOSTNAME"]),
+                                     test_only=os.environ.get("MSW_PUBLIC_FORM_LIVE") != "1")
     create_server(proxy, int(os.environ.get("PORT", "10000")), public_form=public_form).serve_forever()
