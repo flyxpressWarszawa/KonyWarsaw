@@ -16,7 +16,6 @@ import time
 
 from .lead_delivery import BazaSender, DeliveryConflict, DeliveryUnavailable
 from .lead_intake import IntakeError, MAX_BODY, _event
-from .hermes_observer_proxy import ObserverRelay, ObserverUnauthorized, ObserverUnavailable
 
 PROCESS_BOOT_ID = secrets.token_hex(8)
 PROCESS_BOOT_MONOTONIC = time.monotonic()
@@ -73,23 +72,15 @@ class LeadProxy:
 
 
 def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_form=None,
-                  combo_secret_overlay_configured: bool = False, observer_proxy=None):
+                  combo_secret_overlay_configured: bool = False):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             return  # Do not log paths or headers containing customer data.
 
         def do_GET(self):
-            if self.path == "/v1/hermes-observer" and observer_proxy is not None:
-                try:
-                    return self.reply(200, observer_proxy.read(self.headers.get("Authorization", "")))
-                except ObserverUnauthorized:
-                    return self.reply(401, {"error": "unauthorized"})
-                except ObserverUnavailable:
-                    return self.reply(503, {"error": "observer_unavailable"})
             if self.path == "/health":
                 return self.reply(200, {"state": "ready",
                                         "public_form_enabled": public_form is not None,
-                                        "observer_enabled": observer_proxy is not None,
                                         "public_form_live": public_form is not None
                                             and not public_form.test_only,
                                         "combo_secret_overlay_configured":
@@ -166,10 +157,6 @@ if __name__ == "__main__":
                                      verify_human=TurnstileVerifier(os.environ["MSW_TURNSTILE_SECRET"],
                                                                     os.environ["MSW_TURNSTILE_HOSTNAME"]),
                                      test_only=os.environ.get("MSW_PUBLIC_FORM_LIVE") != "1")
-    observer_proxy = (ObserverRelay(os.environ["MSW_HERMES_OBSERVER_TOKEN"],
-                                    os.environ["MSW_SITES_AUTH_TOKEN"])
-                      if os.environ.get("MSW_HERMES_OBSERVER_TOKEN") else None)
     create_server(proxy, int(os.environ.get("PORT", "10000")), public_form=public_form,
-                  combo_secret_overlay_configured="MSW_COMBO_LEAD_SECRET" in os.environ,
-                  observer_proxy=observer_proxy).serve_forever()
+                  combo_secret_overlay_configured="MSW_COMBO_LEAD_SECRET" in os.environ).serve_forever()
 
