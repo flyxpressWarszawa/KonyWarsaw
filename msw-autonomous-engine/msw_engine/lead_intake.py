@@ -122,7 +122,7 @@ class LeadInbox:
                 "external_id": ident, "body_sha256": digest, "stored": True}
 
 
-def serve(directory: Path, secrets: dict[str, str], port: int) -> None:
+def create_server(directory: Path, secrets: dict[str, str], port: int, *, host: str = "0.0.0.0"):
     inbox = LeadInbox(directory, secrets)
 
     class Handler(BaseHTTPRequestHandler):
@@ -159,7 +159,11 @@ def serve(directory: Path, secrets: dict[str, str], port: int) -> None:
             self.end_headers()
             self.wfile.write(raw)
 
-    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+    return ThreadingHTTPServer((host, port), Handler)
+
+
+def serve(directory: Path, secrets: dict[str, str], port: int) -> None:
+    create_server(directory, secrets, port).serve_forever()
 
 
 if __name__ == "__main__":

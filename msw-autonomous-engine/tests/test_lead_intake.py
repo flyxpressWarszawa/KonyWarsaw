@@ -5,9 +5,13 @@ import json
 from pathlib import Path
 import sqlite3
 import tempfile
+import threading
+import time
 import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
-from msw_engine.lead_intake import IntakeError, LeadInbox
+from msw_engine.lead_intake import IntakeError, LeadInbox, create_server
 
 
 SECRET = "local-test-secret-only-32-characters-minimum"
@@ -87,6 +91,27 @@ class IntakeTest(unittest.TestCase):
         with self.assertRaises(IntakeError) as error:
             self.inbox.accept(raw, stamp, sig, now=TIME)
         self.assertEqual(error.exception.status, 400)
+
+    def test_http_ingress_returns_receipt_without_contact_data(self):
+        server = create_server(self.directory, self.secrets, 0, host="127.0.0.1")
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        address = "http://127.0.0.1:%d/v1/leads" % server.server_port
+        raw, stamp, signature = signed(event(), timestamp=int(time.time()))
+        def request(sig):
+            return Request(address, data=raw, headers={"X-MSW-Timestamp": stamp,
+                           "X-MSW-Signature": sig, "Content-Type": "application/json"}, method="POST")
+        with self.assertRaises(HTTPError) as denied:
+            urlopen(request("v1=" + "0" * 64), timeout=3)
+        self.assertEqual(denied.exception.code, 401)
+        with urlopen(request(signature), timeout=3) as response:
+            result = json.load(response)
+        self.assertTrue(result["stored"])
+        self.assertNotIn("+48123456789", json.dumps(result))
+        with urlopen(request(signature), timeout=3) as response:
+            self.assertEqual(json.load(response), result)
 
 
 if __name__ == "__main__":
