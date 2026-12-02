@@ -1,0 +1,31 @@
+# Candidate only. This file is not connected to a Render Blueprint until explicitly planned.
+# Keep separate from the existing central worker and the Free synchronous pilot.
+services:
+  - type: web
+    name: msw-lead-ingress-durable
+    runtime: python
+    region: frankfurt
+    plan: 0.5c-512mb
+    numInstances: 1
+    rootDir: msw-autonomous-engine
+    autoDeployTrigger: 'off'
+    buildCommand: python -m py_compile msw_engine/lead_intake.py msw_engine/lead_delivery.py
+    startCommand: python -m msw_engine.lead_intake
+    healthCheckPath: /health
+    disk:
+      name: lead-intake-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: MSW_INTAKE_DISK_MOUNT
+        value: /var/data
+      - key: MSW_INTAKE_DATA_DIR
+        value: /var/data/intake
+      - key: MSW_LEAD_BAZA_DELIVERY_ENABLED
+        value: '1'
+      - key: MSW_INTAKE_SECRETS_JSON
+        sync: false
+      - key: MSW_LEAD_BAZA_SECRET
+        sync: false
+      - key: MSW_SITES_AUTH_TOKEN
+        sync: false
