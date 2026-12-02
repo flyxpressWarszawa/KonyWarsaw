@@ -1,0 +1,27 @@
+name: Render receipt preflight tests
+on:
+  pull_request:
+    paths:
+      - 'msw-autonomous-engine/msw_engine/receipt_preflight.py'
+      - 'msw-autonomous-engine/tests/test_receipt_preflight.py'
+      - 'msw-autonomous-engine/msw_engine/receipt_status_probe.py'
+      - 'msw-autonomous-engine/tests/test_receipt_status_probe.py'
+      - '.github/workflows/render-receipt-preflight.yml'
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: msw-autonomous-engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile preflight
+        run: python -m py_compile msw_engine/receipt_preflight.py msw_engine/receipt_status_probe.py
+      - name: Verify read-only behavior
+        run: python -m unittest discover -s tests -p 'test_receipt_*.py' -v
