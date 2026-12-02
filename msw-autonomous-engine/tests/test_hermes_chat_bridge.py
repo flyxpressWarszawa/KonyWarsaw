@@ -5,6 +5,9 @@ import hashlib
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
+import json
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -64,6 +67,48 @@ class ExchangeTests(unittest.TestCase):
         self.assertEqual(ack["state"], "acknowledged")
         self.assertTrue(ack["hermes_ack_verified"])
         self.assertEqual(ack["result_sha256"], sha("Wykonałem analizę."))
+
+    def test_report_and_ack_survive_fresh_processes(self):
+        # The scheduled client and Hermes are separate processes. A completed
+        # report is not an ACK, even after the writer exits and the DB reopens.
+        work = "msw-owner-work-restart-0001"
+        self.submit(executor=SCHEDULED_EXECUTOR, work_key=work)
+        lease = self.claim_scheduled(self.conv)
+        self.report(lease, answer="Wynik po restarcie.")
+        script = (
+            "import json,sys; from pathlib import Path; "
+            "from msw_engine.hermes_chat_bridge import handle; "
+            "print(json.dumps(handle(json.loads(sys.stdin.read()), Path(sys.argv[1]))))"
+        )
+
+        def restarted(payload):
+            completed = subprocess.run(
+                [sys.executable, "-c", script, str(self.root)],
+                input=json.dumps(payload), text=True, capture_output=True,
+                cwd=Path(__file__).resolve().parents[1], check=True,
+                timeout=15,
+            )
+            return json.loads(completed.stdout)
+
+        status = restarted(dict(schema=SCHEMA, operation="status", task_id=self.key))
+        self.assertEqual(status["state"], "reported")
+        self.assertEqual(status["result_sha256"], sha("Wynik po restarcie."))
+        self.assertEqual(self.claim_scheduled(self.conv)["state"], "empty")
+        with self.assertRaisesRegex(TaskError, "conversation_busy"):
+            self.submit(task_id="msw-owner-task-restart-0002", parent_id=self.key,
+                        executor=HERMES_EXECUTOR, work_key="msw-owner-work-restart-0002",
+                        start_next=True)
+
+        ack = restarted(dict(schema=SCHEMA, operation="ack", task_id=self.key,
+                             result_sha256=sha("Wynik po restarcie.")))
+        self.assertTrue(ack["hermes_ack_verified"])
+        self.assertEqual(restarted(dict(schema=SCHEMA, operation="status",
+                                        task_id=self.key))["state"], "acknowledged")
+        child = self.submit(task_id="msw-owner-task-restart-0002", parent_id=self.key,
+                            executor=HERMES_EXECUTOR, work_key="msw-owner-work-restart-0002",
+                            start_next=True)
+        self.assertEqual(child["state"], "queued")
+        self.assertEqual(self.claim_hermes()["task_id"], child["task_id"])
 
     def test_scheduled_claim_only_reads_its_conversation_and_executor(self):
         other_conv = "msw-conv-20261115"
