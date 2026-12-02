@@ -62,6 +62,12 @@ class FormTest(unittest.TestCase):
         changed = dict(self.values, message="Inny techniczny opis zgłoszenia testowego.")
         self.assertNotEqual(hashlib.sha256(self.raw(changed)).hexdigest(), hashlib.sha256(self.raw()).hexdigest())
 
+    def test_synthetic_contact_uses_cleanup_scoped_identity(self):
+        values = dict(self.values, name="Próba techniczna")
+        receipt = self.form.accept(self.raw(values), now=NOW + 1)
+        self.assertTrue(receipt["external_id"].startswith("probe-"))
+        self.assertEqual(json.loads(self.calls[0])["contact"]["email"], "probe@example.invalid")
+
     def test_invalid_proof_honeypot_and_missing_consent_never_send(self):
         for values in [dict(self.values, proof="0" * 64),
                        dict(self.values, website="filled"), dict(self.values, consent="no")]:
