@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import json
 import hmac
 import io
 import os
@@ -23,8 +24,9 @@ from urllib.parse import urlsplit
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import DateTime, ForeignKey, Integer, String, create_engine, delete, func, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 ROOT = Path(__file__).resolve().parent
@@ -76,13 +78,27 @@ class Event(Base):
     http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
+class ObserverEvent(Base):
+    """Append-only operational metadata; never stores prompt, response, customer, or secret content."""
+    __tablename__ = "observer_events"
+    source_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    correlation_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
+    hermes_ack_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    hermes_receipt_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(bind=ENGINE)
     yield
 
 
-app = FastAPI(title="MSW AI Robot Intelligence", version="1.0.0", lifespan=lifespan,
+app = FastAPI(title="MSW AI Robot Intelligence", version="1.1.0", lifespan=lifespan,
               docs_url=None if os.environ.get("HIDE_API_DOCS") == "1" else "/docs")
 app.mount(f"{BASE}/assets", StaticFiles(directory=ROOT / "static"), name="assets")
 
@@ -189,6 +205,94 @@ class AgentEvent(BaseModel):
     category: Literal["response", "task", "heartbeat"] = "heartbeat"
 
 
+class ObserverEventInput(BaseModel):
+    # Reject every undeclared field so content cannot accidentally enter the telemetry stream.
+    model_config = ConfigDict(extra="forbid")
+    event_id: uuid.UUID
+    event_type: Literal[
+        "mcp.tool.completed", "mcp.tool.failed", "server.health",
+        "workflow.completed", "workflow.failed", "content.edit.metadata",
+        "deployment.state", "system.error", "task.receipt",
+    ]
+    status: Literal["ok", "error", "pending", "blocked", "unknown"]
+    occurred_at: datetime
+    correlation_id: uuid.UUID | None = None
+
+    @field_validator("occurred_at")
+    @classmethod
+    def require_timezone(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("occurred_at must include a timezone")
+        return value.astimezone(timezone.utc)
+
+
+class ObserverAckInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    receipt_id: uuid.UUID
+
+
+OBSERVER_SOURCE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+OBSERVER_SIGNATURE_RE = re.compile(r"^[a-f0-9]{64}$")
+OBSERVER_CLOCK_SKEW_SECONDS = 300
+OBSERVER_MAX_BODY_BYTES = 16_384
+
+
+def observer_source_secrets() -> dict[str, str]:
+    raw = os.environ.get("OBSERVER_SOURCE_SECRETS_JSON", "")
+    if not raw or len(raw) > 16_384:
+        raise HTTPException(status_code=503, detail="Observer sources are not configured")
+    try:
+        values = json.loads(raw)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=503, detail="Observer sources are not configured")
+    if not isinstance(values, dict) or not values or len(values) > 100:
+        raise HTTPException(status_code=503, detail="Observer sources are not configured")
+    for source_id, secret in values.items():
+        if (not isinstance(source_id, str) or not OBSERVER_SOURCE_RE.fullmatch(source_id)
+                or not isinstance(secret, str) or len(secret.encode("utf-8")) < 32):
+            raise HTTPException(status_code=503, detail="Observer sources are not configured")
+    return values
+
+
+def verify_observer_signature(request: Request, raw_body: bytes) -> str:
+    source_id = request.headers.get("x-msw-observer-source", "")
+    timestamp_text = request.headers.get("x-msw-observer-timestamp", "")
+    signature = request.headers.get("x-msw-observer-signature", "")
+    if (not OBSERVER_SOURCE_RE.fullmatch(source_id)
+            or not re.fullmatch(r"^[0-9]{10}$", timestamp_text)
+            or not OBSERVER_SIGNATURE_RE.fullmatch(signature)):
+        raise HTTPException(status_code=401, detail="Invalid observer authentication")
+    try:
+        secret = observer_source_secrets().get(source_id)
+    except HTTPException:
+        raise
+    if not secret:
+        raise HTTPException(status_code=401, detail="Invalid observer authentication")
+    timestamp = int(timestamp_text)
+    if abs(int(utcnow().timestamp()) - timestamp) > OBSERVER_CLOCK_SKEW_SECONDS:
+        raise HTTPException(status_code=401, detail="Observer timestamp outside allowed window")
+    signed = timestamp_text.encode("ascii") + b"." + source_id.encode("ascii") + b"." + raw_body
+    expected = hmac.new(secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, signature):
+        raise HTTPException(status_code=401, detail="Invalid observer authentication")
+    return source_id
+
+
+def require_observer_hermes(authorization: str | None) -> None:
+    require_secret(authorization, "OBSERVER_HERMES_SECRET")
+
+
+def observer_row_matches(row: ObserverEvent, source_id: str, payload: ObserverEventInput) -> bool:
+    expected_occurred = payload.occurred_at.astimezone(timezone.utc)
+    return (
+        row.source_id == source_id
+        and row.event_type == payload.event_type
+        and row.status == payload.status
+        and as_utc(row.occurred_at) == expected_occurred
+        and row.correlation_id == (str(payload.correlation_id) if payload.correlation_id else None)
+    )
+
+
 def csv_safe(value: str) -> str:
     """Prevent spreadsheet formula injection from names registered by outsiders."""
     return "'" + value if value.lstrip().startswith(("=", "+", "-", "@")) else value
@@ -214,7 +318,7 @@ def homepage():
 def health(session: Session = Depends(db_session)):
     try:
         session.execute(text("SELECT 1"))
-        return {"ok": True, "service": "msw-ai-robot-intelligence", "version": "1.0.0", "db": "connected",
+        return {"ok": True, "service": "msw-ai-robot-intelligence", "version": "1.1.0", "db": "connected",
                 "wordpress_dependency": False, "time": iso(utcnow())}
     except Exception:
         raise HTTPException(status_code=503, detail="Database not available")
@@ -335,6 +439,110 @@ def overview_data(session: Session):
                       "No WordPress APIs are needed for this application."]}
 
 
+@app.post(BASE + "/api/v1/observer/events", status_code=202)
+async def observer_ingest(request: Request, session: Session = Depends(db_session)):
+    """Accept signed, bounded metadata events. Raw body is never logged or stored."""
+    content_length = request.headers.get("content-length")
+    if content_length and content_length.isdigit() and int(content_length) > OBSERVER_MAX_BODY_BYTES:
+        raise HTTPException(status_code=413, detail="Observer event is too large")
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(status_code=415, detail="Expected application/json")
+    raw_body = await request.body()
+    if len(raw_body) > OBSERVER_MAX_BODY_BYTES:
+        raise HTTPException(status_code=413, detail="Observer event is too large")
+    source_id = verify_observer_signature(request, raw_body)
+    try:
+        payload = ObserverEventInput.model_validate_json(raw_body)
+    except ValidationError:
+        raise HTTPException(status_code=422, detail="Invalid observer event schema")
+    event_id = str(payload.event_id)
+    existing = session.get(ObserverEvent, (source_id, event_id))
+    if existing:
+        if observer_row_matches(existing, source_id, payload):
+            return {"accepted": True, "duplicate": True, "event_id": event_id}
+        raise HTTPException(status_code=409, detail="Event ID already used with different metadata")
+    recent = session.scalar(select(func.count()).select_from(ObserverEvent).where(
+        ObserverEvent.source_id == source_id,
+        ObserverEvent.recorded_at >= utcnow() - timedelta(minutes=1))) or 0
+    if recent >= 240:
+        raise HTTPException(status_code=429, detail="Observer source rate limit exceeded")
+    row = ObserverEvent(
+        source_id=source_id,
+        event_id=event_id,
+        event_type=payload.event_type,
+        status=payload.status,
+        correlation_id=str(payload.correlation_id) if payload.correlation_id else None,
+        occurred_at=payload.occurred_at,
+        recorded_at=utcnow(),
+    )
+    session.add(row)
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        existing = session.get(ObserverEvent, (source_id, event_id))
+        if existing and observer_row_matches(existing, source_id, payload):
+            return {"accepted": True, "duplicate": True, "event_id": event_id}
+        raise HTTPException(status_code=409, detail="Event ID conflict")
+    return {"accepted": True, "duplicate": False, "event_id": event_id}
+
+
+@app.get(BASE + "/api/v1/observer/events/pending")
+def observer_pending(
+    authorization: Annotated[str | None, Header()] = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    session: Session = Depends(db_session),
+):
+    """Hermes pull feed; at-least-once until a matching receipt is acknowledged."""
+    require_observer_hermes(authorization)
+    rows = session.scalars(select(ObserverEvent).where(
+        ObserverEvent.hermes_ack_at.is_(None)).order_by(
+            ObserverEvent.recorded_at.asc(), ObserverEvent.source_id.asc(),
+            ObserverEvent.event_id.asc()).limit(limit)).all()
+    return {
+        "items": [{
+            "source_id": row.source_id,
+            "event_id": row.event_id,
+            "event_type": row.event_type,
+            "status": row.status,
+            "occurred_at": iso(row.occurred_at),
+            "recorded_at": iso(row.recorded_at),
+            "correlation_id": row.correlation_id,
+        } for row in rows],
+        "count": len(rows),
+        "delivery": "at_least_once",
+        "content_included": False,
+    }
+
+
+@app.post(BASE + "/api/v1/observer/events/{source_id}/{event_id}/ack", status_code=202)
+def observer_ack(
+    source_id: str,
+    event_id: uuid.UUID,
+    payload: ObserverAckInput,
+    authorization: Annotated[str | None, Header()] = None,
+    session: Session = Depends(db_session),
+):
+    """Record Hermes receipt of an event; this does not assert business completion."""
+    require_observer_hermes(authorization)
+    if not OBSERVER_SOURCE_RE.fullmatch(source_id):
+        raise HTTPException(status_code=404, detail="Observer event not found")
+    row = session.get(ObserverEvent, (source_id, str(event_id)))
+    if not row:
+        raise HTTPException(status_code=404, detail="Observer event not found")
+    receipt_id = str(payload.receipt_id)
+    if row.hermes_ack_at:
+        if row.hermes_receipt_id == receipt_id:
+            return {"acknowledged": True, "duplicate": True, "event_id": row.event_id,
+                    "business_effect_verified": False}
+        raise HTTPException(status_code=409, detail="Event already acknowledged with another receipt")
+    row.hermes_ack_at = utcnow()
+    row.hermes_receipt_id = receipt_id
+    session.commit()
+    return {"acknowledged": True, "duplicate": False, "event_id": row.event_id,
+            "business_effect_verified": False}
+
+
 @app.get(BASE + "/api/v1/overview")
 def overview(session: Session = Depends(db_session)):
     return overview_data(session)
@@ -422,8 +630,10 @@ def system(session: Session = Depends(db_session)):
     return {"components": [{"id": "app", "name": "MSW Robot Center API", "status": "online"},
                            {"id": "db", "name": "Baza danych", "status": database},
                            {"id": "gateway", "name": "Telemetria z gateway", "status": "configured" if os.environ.get("INGEST_SECRET") else "needs_configuration"},
-                           {"id": "registry", "name": "Rejestr agentów", "status": database}],
-            "note": "Legacy WP engines are not claimed as connected."}
+                           {"id": "registry", "name": "Rejestr agentów", "status": database},
+                           {"id": "observer_ingest", "name": "Podpisany ingest MSW", "status": "configured" if os.environ.get("OBSERVER_SOURCE_SECRETS_JSON") else "needs_configuration"},
+                           {"id": "hermes_feed", "name": "Kolejka odczytowa Hermesa", "status": "configured" if os.environ.get("OBSERVER_HERMES_SECRET") else "needs_configuration"}],
+            "note": "Observer feed carries bounded metadata only; it does not prove a business effect or connect legacy WP engines automatically."}
 
 
 @app.get(BASE + "/api/v1/bots/catalog")
