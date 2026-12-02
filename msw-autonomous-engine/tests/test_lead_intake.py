@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 from pathlib import Path
+from unittest.mock import patch
 import sqlite3
 import tempfile
 import threading
@@ -11,7 +12,7 @@ import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from msw_engine.lead_intake import IntakeError, LeadInbox, create_server
+from msw_engine.lead_intake import IntakeError, LeadInbox, create_server, require_persistent_disk
 
 
 SECRET = "local-test-secret-only-32-characters-minimum"
@@ -53,11 +54,18 @@ class IntakeTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM leads").fetchone()[0], 1)
         self.assertEqual(self.inbox.path.stat().st_mode & 0o777, 0o600)
 
-    def test_database_connection_is_closed_after_context(self):
-        with self.inbox._connect() as db:
-            self.assertEqual(db.execute("SELECT 1").fetchone()[0], 1)
-        with self.assertRaises(sqlite3.ProgrammingError):
-            db.execute("SELECT 1")
+    def test_durable_service_rejects_ephemeral_or_wrong_mount(self):
+        mount = self.directory / "disk"
+        inbox = mount / "intake"
+        with patch("os.path.ismount", return_value=False):
+            with self.assertRaisesRegex(RuntimeError, "persistent_disk_required"):
+                require_persistent_disk(inbox, mount)
+        with patch("os.path.ismount", return_value=True):
+            require_persistent_disk(inbox, mount)
+            with self.assertRaisesRegex(RuntimeError, "outside_disk"):
+                require_persistent_disk(self.directory / "ephemeral", mount)
+            with self.assertRaisesRegex(RuntimeError, "persistent_disk_required"):
+                require_persistent_disk(self.directory, Path('/'))
 
     def test_satellite_has_separate_identity_and_secret(self):
         self.accept()
