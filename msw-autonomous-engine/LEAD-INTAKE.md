@@ -1,0 +1,33 @@
+# Render lead intake candidate
+
+This is an isolated, opt-in HTTP receiver. It is not started by the existing
+`python -m msw_engine` worker and does not change the WordPress queue. A separate
+Render web service with a persistent disk is required before any public form
+can point to it. Do not mount the worker's live receipt journal as a second writer.
+
+The receiver accepts `POST /v1/leads` with a UTF-8 JSON body under 16 KiB:
+
+```json
+{"schema":"msw.lead.v1","source":"central","external_id":"stable-form-id","contact":{"phone":"+48123456789","email":""},"description":"Opis usługi","contact_permission":true}
+```
+
+Only configured sources can submit. `X-MSW-Timestamp` is Unix seconds, within
+five minutes of the receiver clock. `X-MSW-Signature` is `v1=` followed by the
+lowercase SHA-256 HMAC of `timestamp + "." + exact request body`, with the
+source's secret. Supply the source and secret only through the Render secret
+`MSW_INTAKE_SECRETS_JSON`; allowlist `central` and one satellite first. The
+body's `source` participates in the signature. Never log the body or headers.
+
+One `(source, external_id)` stores one exact body digest. An identical signed
+retry returns the same committed receipt after an independent SQLite readback;
+a changed payload with that identity returns HTTP 409. `GET /health` reports
+only receiver readiness. The private file is `MSW_INTAKE_DATA_DIR/leads.sqlite3`,
+with mode 0600; use a persistent disk and one instance. Start only in the new
+web service with `python -m msw_engine.lead_intake` from this project directory.
+
+This milestone proves durable intake locally, **not** delivery to Baza
+Wykonawców. Before moving a production form, add an authenticated downstream
+adapter with a separate delivery journal, matching Baza readback, retries that
+reuse the source identity, a test with a non-customer synthetic event, and a
+rollback to the previous form destination. Until then, no live client lead is
+routed here and no job, message or payment is created from this database.

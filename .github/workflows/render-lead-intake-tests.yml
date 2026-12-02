@@ -1,0 +1,23 @@
+name: Render lead intake tests
+on:
+  pull_request:
+    paths:
+      - 'msw-autonomous-engine/msw_engine/lead_intake.py'
+      - 'msw-autonomous-engine/tests/test_lead_intake.py'
+      - '.github/workflows/render-lead-intake-tests.yml'
+permissions:
+  contents: read
+jobs:
+  intake:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: msw-autonomous-engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m py_compile msw_engine/lead_intake.py
+      - run: python -m unittest discover -s tests -p test_lead_intake.py -v
