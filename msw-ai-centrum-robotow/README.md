@@ -85,3 +85,7 @@ Ten pakiet jest kompletnym kodem gotowym do wdrożenia i lokalnych testów, **ni
 - Interaktywna rejestracja i lista ostatnio dołączających agentów, tokeny jednorazowe.
 - Render: środowisko `Robot`, projekt `msw-ai-centrum-robotow`, baza PostgreSQL w Frankfurt (`msw-ai-roboty-db`); darmowa baza wygasa 2026-11-23. Do pracy produkcyjnej wymagana podłączona DATABASE_URL oraz trwały plan.
 - Do utrzymania tego samego URL potrzebny reverse proxy CDN na ścieżce `/msw-ai-centrum-robotow/*`.
+
+## Hermes Observer Bridge (draft)
+
+A metadata-only observer ingress and Hermes pull feed is documented in [OBSERVER-BRIDGE.md](OBSERVER-BRIDGE.md). The endpoints are disabled until server-only source secrets and the separate Hermes feed secret are configured. This code does not install source hooks or connect the Hermes worker by itself. Do not mark the bridge active until a source event is accepted, read by Hermes, and acknowledged with a receipt.
