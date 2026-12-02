@@ -51,7 +51,7 @@ class PublicLeadForm:
               "service", "city", "message", "consent", "website", "cf-turnstile-response"}
 
     def __init__(self, proxy, *, source: str, source_secret: str, form_secret: str,
-                 site_key: str, privacy_url: str, verify_human):
+                 site_key: str, privacy_url: str, verify_human, test_only: bool = True):
         if source not in proxy.source_secrets or source_secret != proxy.source_secrets[source] \
                 or len(form_secret) < 32 or not site_key \
                 or not privacy_url.startswith("https://"):
@@ -59,6 +59,7 @@ class PublicLeadForm:
         self.proxy, self.source, self.source_secret = proxy, source, source_secret
         self.form_secret, self.site_key, self.privacy_url = form_secret, site_key, privacy_url
         self.verify_human = verify_human
+        self.test_only = test_only
 
     def page(self, *, now: int | None = None) -> str:
         now = int(time.time()) if now is None else now
@@ -119,6 +120,8 @@ class PublicLeadForm:
         if not self.verify_human(values["cf-turnstile-response"], ident):
             raise IntakeError("human_verification_failed", 403)
         synthetic = name == "Próba techniczna" and email == "probe@example.invalid" and not phone
+        if self.test_only and not synthetic:
+            raise IntakeError("test_only", 403)
         event = {"schema": "msw.lead.v1", "source": self.source,
                  "external_id": ("probe-" if synthetic else "render-") + ident,
                  "contact": {"phone": phone, "email": email},
