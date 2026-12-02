@@ -1,0 +1,96 @@
+"""Stateless Render ingress: acknowledge only after Baza has stored the lead.
+
+This entrypoint needs no local disk. The sender must retain the same external
+identity and body until it receives a matching Baza receipt; 503 means retry.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+import re
+import time
+
+from .lead_delivery import BazaSender, DeliveryConflict, DeliveryUnavailable
+from .lead_intake import IntakeError, MAX_BODY, _event
+
+
+class LeadProxy:
+    def __init__(self, source_secrets: dict[str, str], send):
+        if not isinstance(source_secrets, dict) or not source_secrets or any(
+                not isinstance(source, str) or not isinstance(secret, str) or len(secret) < 32
+                for source, secret in source_secrets.items()):
+            raise ValueError("intake_secrets_invalid")
+        self.source_secrets, self.send = source_secrets, send
+
+    def accept(self, raw: bytes, timestamp: str, signature: str, *, now: int | None = None) -> dict:
+        event = _event(raw)
+        secret = self.source_secrets.get(event["source"])
+        if secret is None or not isinstance(timestamp, str) or not re.fullmatch(r"[0-9]{10,12}", timestamp):
+            raise IntakeError("unauthorized", 401)
+        now = int(time.time()) if now is None else now
+        if abs(now - int(timestamp)) > 300 or not isinstance(signature, str) or not re.fullmatch(r"v1=[a-f0-9]{64}", signature):
+            raise IntakeError("unauthorized", 401)
+        expected = "v1=" + hmac.new(secret.encode(), timestamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(signature, expected):
+            raise IntakeError("unauthorized", 401)
+        try:
+            receipt = self.send(raw)
+        except DeliveryConflict:
+            raise IntakeError("identity_conflict", 409) from None
+        except DeliveryUnavailable:
+            raise IntakeError("delivery_unavailable_retry_same_event", 503) from None
+        digest = hashlib.sha256(raw).hexdigest()
+        if (receipt.get("schema") != "msw.lead-delivery.v1" or receipt.get("stored") is not True
+                or receipt.get("readback_verified") is not True or receipt.get("source") != event["source"]
+                or receipt.get("external_id") != event["external_id"] or receipt.get("body_sha256") != digest
+                or not isinstance(receipt.get("lead_id"), str)
+                or not re.fullmatch(r"lead:[a-f0-9]{64}", receipt["lead_id"])):
+            raise IntakeError("delivery_unverified_retry_same_event", 503)
+        return {"schema": "msw.lead-receipt.v1", "source": event["source"],
+                "external_id": event["external_id"], "body_sha256": digest,
+                "stored": True, "baza_readback_verified": True}
+
+
+def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0"):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            return  # Do not log paths or headers containing customer data.
+
+        def do_GET(self):
+            self.reply(200, {"state": "ready"}) if self.path == "/health" else self.reply(404, {"error": "not_found"})
+
+        def do_POST(self):
+            if self.path != "/v1/leads":
+                return self.reply(404, {"error": "not_found"})
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length < 1 or length > MAX_BODY:
+                    raise IntakeError("body_limit", 413)
+                result = proxy.accept(self.rfile.read(length), self.headers.get("X-MSW-Timestamp", ""),
+                                      self.headers.get("X-MSW-Signature", ""))
+                self.reply(200, result)
+            except IntakeError as exc:
+                self.reply(exc.status, {"error": str(exc)})
+            except (OSError, ValueError):
+                self.reply(503, {"error": "delivery_unavailable_retry_same_event"})
+
+        def reply(self, status: int, data: dict):
+            raw = json.dumps(data, separators=(",", ":")).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(raw)
+
+    return ThreadingHTTPServer((host, port), Handler)
+
+
+if __name__ == "__main__":
+    secrets = json.loads(os.environ["MSW_INTAKE_SECRETS_JSON"])
+    sender = BazaSender(os.environ["MSW_LEAD_BAZA_SECRET"],
+                        sites_token=os.environ["MSW_SITES_AUTH_TOKEN"])
+    create_server(LeadProxy(secrets, sender), int(os.environ.get("PORT", "10000"))).serve_forever()

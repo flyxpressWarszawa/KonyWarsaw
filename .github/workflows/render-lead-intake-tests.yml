@@ -6,6 +6,8 @@ on:
       - 'msw-autonomous-engine/tests/test_lead_intake.py'
       - 'msw-autonomous-engine/msw_engine/lead_delivery.py'
       - 'msw-autonomous-engine/tests/test_lead_delivery.py'
+      - 'msw-autonomous-engine/msw_engine/lead_proxy.py'
+      - 'msw-autonomous-engine/tests/test_lead_proxy.py'
       - '.github/workflows/render-lead-intake-tests.yml'
 permissions:
   contents: read
@@ -21,5 +23,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m py_compile msw_engine/lead_intake.py msw_engine/lead_delivery.py
+      - run: python -m py_compile msw_engine/lead_intake.py msw_engine/lead_delivery.py msw_engine/lead_proxy.py
       - run: python -m unittest discover -s tests -p 'test_lead_*.py' -v

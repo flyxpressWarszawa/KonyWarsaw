@@ -41,3 +41,12 @@ authorization have passed a synthetic end-to-end test. The private Baza Site
 may also require a Sites service authorization token; a temporary bypass token
 is not an unattended long-term credential. Delivery remains off until a durable
 authorized route is verified.
+
+For a web service without a persistent disk, `python -m msw_engine.lead_proxy`
+provides a strictly synchronous variant: it returns 200 to a signed source
+only after Baza D1 returns a matching storage readback. A timeout or uncertain
+result returns 503 and requires the source to retry the same external ID and
+exact body. This variant needs a durable sender outbox; it never promises to
+hold events on the ephemeral Render filesystem. Render Free web services can
+spin down, so a paid always-on plan or a different always-on route is required
+for a production form with the expected availability. No live forms use it yet.
