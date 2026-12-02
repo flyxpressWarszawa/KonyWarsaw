@@ -53,6 +53,7 @@ class FormTest(unittest.TestCase):
         return urlencode(values or self.values).encode()
 
     def test_receipt_only_after_matching_readback_and_exact_retry(self):
+        self.form.test_only = False
         first = self.form.accept(self.raw(), now=NOW + 1)
         second = self.form.accept(self.raw(), now=NOW + 2)
         self.assertEqual(first, second)
@@ -68,6 +69,12 @@ class FormTest(unittest.TestCase):
         self.assertTrue(receipt["external_id"].startswith("probe-"))
         self.assertEqual(json.loads(self.calls[0])["contact"]["email"], "probe@example.invalid")
 
+    def test_test_only_mode_rejects_customer_details_before_delivery(self):
+        with self.assertRaises(IntakeError) as error:
+            self.form.accept(self.raw(), now=NOW + 1)
+        self.assertEqual(error.exception.status, 403)
+        self.assertEqual(self.calls, [])
+
     def test_invalid_proof_honeypot_and_missing_consent_never_send(self):
         for values in [dict(self.values, proof="0" * 64),
                        dict(self.values, website="filled"), dict(self.values, consent="no")]:
@@ -78,6 +85,7 @@ class FormTest(unittest.TestCase):
         self.assertEqual(self.tokens, [])
 
     def test_failed_human_verification_and_baza_timeout_never_ack(self):
+        self.form.test_only = False
         self.form.verify_human = lambda *_: False
         with self.assertRaises(IntakeError) as error:
             self.form.accept(self.raw(), now=NOW + 1)
@@ -101,6 +109,7 @@ class FormTest(unittest.TestCase):
         self.assertEqual(error.exception.code, 404)
 
     def test_http_route_when_enabled_returns_verified_receipt(self):
+        self.form.test_only = False
         server = create_server(self.proxy, 0, host="127.0.0.1", public_form=self.form)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
