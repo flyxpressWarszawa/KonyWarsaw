@@ -71,7 +71,8 @@ class LeadProxy:
                 "stored": True, "baza_readback_verified": True}
 
 
-def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_form=None):
+def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_form=None,
+                  combo_secret_overlay_configured: bool = False):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             return  # Do not log paths or headers containing customer data.
@@ -82,8 +83,11 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                                         "public_form_enabled": public_form is not None,
                                         "public_form_live": public_form is not None
                                             and not public_form.test_only,
+                                        "combo_secret_overlay_configured":
+                                            combo_secret_overlay_configured,
                                         "process_boot_id": PROCESS_BOOT_ID,
-                                        "process_uptime_seconds": round(time.monotonic() - PROCESS_BOOT_MONOTONIC, 2)})
+                                        "process_uptime_seconds": round(
+                                            time.monotonic() - PROCESS_BOOT_MONOTONIC, 2)})
             if self.path == "/zgloszenie" and public_form is not None:
                 return self.reply_html(200, public_form.page())
             self.reply(404, {"error": "not_found"})
@@ -153,4 +157,6 @@ if __name__ == "__main__":
                                      verify_human=TurnstileVerifier(os.environ["MSW_TURNSTILE_SECRET"],
                                                                     os.environ["MSW_TURNSTILE_HOSTNAME"]),
                                      test_only=os.environ.get("MSW_PUBLIC_FORM_LIVE") != "1")
-    create_server(proxy, int(os.environ.get("PORT", "10000")), public_form=public_form).serve_forever()
+    create_server(proxy, int(os.environ.get("PORT", "10000")), public_form=public_form,
+                  combo_secret_overlay_configured="MSW_COMBO_LEAD_SECRET" in os.environ).serve_forever()
+
