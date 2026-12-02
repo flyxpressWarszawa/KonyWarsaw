@@ -10,6 +10,20 @@ on:
       - 'msw-autonomous-engine/tests/test_lead_proxy.py'
       - 'msw-autonomous-engine/integrations/wp-combo/**'
       - '.github/workflows/render-lead-intake-tests.yml'
+  # GitHub App commits do not reliably emit a PR synchronize workflow in this
+  # repository. Keep direct branch CI scoped to this isolated draft candidate.
+  push:
+    branches:
+      - 'codex/render-lead-intake-20261202'
+    paths:
+      - 'msw-autonomous-engine/msw_engine/lead_intake.py'
+      - 'msw-autonomous-engine/tests/test_lead_intake.py'
+      - 'msw-autonomous-engine/msw_engine/lead_delivery.py'
+      - 'msw-autonomous-engine/tests/test_lead_delivery.py'
+      - 'msw-autonomous-engine/msw_engine/lead_proxy.py'
+      - 'msw-autonomous-engine/tests/test_lead_proxy.py'
+      - 'msw-autonomous-engine/integrations/wp-combo/**'
+      - '.github/workflows/render-lead-intake-tests.yml'
 permissions:
   contents: read
 jobs:
