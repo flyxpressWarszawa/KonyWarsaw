@@ -135,6 +135,36 @@ class FormTest(unittest.TestCase):
         self.assertEqual(result["stored"], True)
         self.assertEqual(result["baza_readback_verified"], True)
 
+    def test_http_baza_outage_returns_503_then_same_form_receives_receipt(self):
+        self.form.test_only = False
+        saved_send = self.proxy.send
+        attempts = []
+        def uncertain_then_store(raw):
+            attempts.append(raw)
+            if len(attempts) == 1:
+                raise DeliveryUnavailable("baza_timeout")
+            return saved_send(raw)
+        self.proxy.send = uncertain_then_store
+        server = create_server(self.proxy, 0, host="127.0.0.1", public_form=self.form)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}"
+        with urlopen(url + "/zgloszenie", timeout=3) as response:
+            values = fields(response.read().decode())
+        request = Request(url + "/v1/public-leads", data=self.raw(values),
+                          headers={"Content-Type": "application/x-www-form-urlencoded"}, method="POST")
+        with self.assertRaises(HTTPError) as error:
+            urlopen(request, timeout=3)
+        self.assertEqual(error.exception.code, 503)
+        self.assertFalse(json.load(error.exception).get("stored", False))
+        with urlopen(request, timeout=3) as response:
+            receipt = json.load(response)
+        self.assertTrue(receipt["baza_readback_verified"])
+        self.assertEqual(attempts, [attempts[0], attempts[0]])
+        self.assertEqual(len(self.calls), 1)
+
     def test_turnstile_requires_matching_hostname_and_action(self):
         class FakeResponse:
             def __init__(self, value):
