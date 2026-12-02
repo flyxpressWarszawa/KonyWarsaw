@@ -19,7 +19,7 @@ def verified_result(**changes):
         selected[name] = {"source": "overlay", "origin": str(entry.OVERLAY.parent / "overlay" / "msw_engine" / (name.split(".")[-1] + ".py"))}
     for name in ("__init__", "github_python_hub_once", "python_receipt_attestor",
                  "python_task_pilot", "tasks", "wp_registry_staging"):
-        selected["msw_engine." + name] = {"source": "public", "origin": "/opt/render/project/src/msw-autonomous-engine/msw_engine/" + name + ".py"}
+        selected["msw_engine" if name == "__init__" else "msw_engine." + name] = {"source": "public", "origin": "/opt/render/project/src/msw-autonomous-engine/msw_engine/" + name + ".py"}
     report = {"version": 7, "selected_modules": selected, "public_modules_verified": 10,
               "overlay_modules_verified": 5, "environment_modified": False,
               "public_head_matches_tested": True}
@@ -49,6 +49,19 @@ class StandbyEntrypointTests(TestCase):
             execve.assert_called_once()
             self.assertEqual(execve.call_args.args[1][-1], str(entry.OVERLAY))
             self.assertEqual(execve.call_args.args[2]["MSW_CODEX_PRODUCTION_DISPATCH"], "0")
+
+    def test_launcher_package_key_is_exact_and_forged_init_key_holds(self):
+        # The real v7 launcher reports the root as msw_engine, not
+        # msw_engine.__init__; the former must pass and the latter fail.
+        valid = verified_result()
+        with mock.patch.object(entry.subprocess, "run", return_value=valid):
+            self.assertIsNotNone(entry.preflight())
+        payload = json.loads(valid.stdout)
+        modules = payload["staging_overlay_verification"]["selected_modules"]
+        modules["msw_engine.__init__"] = modules.pop("msw_engine")
+        invalid = SimpleNamespace(returncode=0, stdout=json.dumps(payload))
+        with mock.patch.object(entry.subprocess, "run", return_value=invalid):
+            self.assertIsNone(entry.preflight())
 
     def test_public_module_substitution_fails_closed_before_exec(self):
         with TemporaryDirectory() as root, mock.patch.object(entry, "OVERLAY", Path(root) / "overlay_launcher.py"), \
