@@ -5,7 +5,6 @@ not create a job, contact a customer, or forward data to another system.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
 import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +27,14 @@ class IntakeError(ValueError):
     def __init__(self, code: str, status: int):
         super().__init__(code)
         self.status = status
+
+
+def require_persistent_disk(directory: Path, mount: Path) -> None:
+    """Refuse durable ACKs when the inbox is outside a dedicated mounted disk."""
+    if not mount.is_absolute() or mount.resolve() == Path('/') or not os.path.ismount(mount):
+        raise RuntimeError("intake_persistent_disk_required")
+    if directory.resolve() != mount.resolve() and mount.resolve() not in directory.resolve().parents:
+        raise RuntimeError("intake_directory_outside_disk")
 
 
 def _event(raw: bytes) -> dict:
@@ -96,15 +103,10 @@ class LeadInbox:
                        "PRIMARY KEY(source, external_id))")
         os.chmod(self.path, 0o600)
 
-    @contextmanager
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=10)
-        try:
-            db.execute("PRAGMA journal_mode=WAL")
-            with db:
-                yield db
-        finally:
-            db.close()
+        db.execute("PRAGMA journal_mode=WAL")
+        return db
 
     def accept(self, raw: bytes, timestamp: str, signature: str, *, now: int | None = None) -> dict:
         event = _event(raw)
@@ -177,6 +179,10 @@ def create_server(directory: Path, secrets: dict[str, str], port: int, *, host: 
 
 
 def serve(directory: Path, secrets: dict[str, str], port: int) -> None:
+    mount = os.environ.get("MSW_INTAKE_DISK_MOUNT", "")
+    if not mount:
+        raise RuntimeError("intake_persistent_disk_required")
+    require_persistent_disk(directory, Path(mount))
     server = create_server(directory, secrets, port)
     if os.environ.get("MSW_LEAD_BAZA_DELIVERY_ENABLED") == "1":
         from .lead_delivery import optional_pump
