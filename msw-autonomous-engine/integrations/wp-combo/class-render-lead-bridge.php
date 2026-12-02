@@ -68,7 +68,12 @@ final class MSWPC_Render_Lead_Bridge {
             $cipher = MSWPC_Store::seal($raw);
             if (is_wp_error($cipher)) return false;
             $state = ['sha256'=>hash('sha256', $raw), 'cipher'=>$cipher, 'state'=>'pending',
-                'attempts'=>0, 'next_attempt_at'=>0];
+                'attempts'=>0, 'next_attempt_at'=>0,
+                // Immutable eligibility evidence. A later rollback or config outage must not
+                // let COMBO cleanup remove an event that still lacks a verified Baza ACK.
+                'source_created_at'=>(int)$lead['created_at'],
+                'source_origin'=>(string)$lead['source'],
+                'opt_in_start_at'=>MSWPC_RENDER_LEAD_START_AT];
             MSWPC_Store::set_state(self::key($id), $state);
             $saved = self::stored($id);
             return is_array($saved) && self::checked($saved) === $raw;
@@ -152,8 +157,21 @@ final class MSWPC_Render_Lead_Bridge {
             && preg_match('/\A[a-f0-9]{64}\z/D', $state['sha256']) === 1 && !isset($state['cipher']);
     }
     public static function requires_retention(string $id, int $created_at, string $origin): bool {
+        if (!self::valid_id($id)) return false;
+        $state = self::stored($id);
+        if (is_array($state)) {
+            // Once opted in, retain fail-closed even if the bridge is disabled or its
+            // endpoint/secret is temporarily unavailable. Rollback stops dispatch; it
+            // must not silently authorize deletion of an unacknowledged source record.
+            $metadata_match = ($state['source_created_at'] ?? null) === $created_at
+                && ($state['source_origin'] ?? null) === $origin
+                && is_int($state['opt_in_start_at'] ?? null)
+                && $state['opt_in_start_at'] > 0
+                && $created_at >= $state['opt_in_start_at'];
+            if (!$metadata_match) return true;
+            return !self::acknowledged($id);
+        }
         return self::configured() && $created_at >= MSWPC_RENDER_LEAD_START_AT
-            && $origin === untrailingslashit(home_url('/'))
-            && !self::acknowledged($id);
+            && $origin === untrailingslashit(home_url('/'));
     }
 }
