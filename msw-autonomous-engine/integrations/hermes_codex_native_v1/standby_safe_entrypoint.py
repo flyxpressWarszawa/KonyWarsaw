@@ -21,7 +21,7 @@ OVERLAY_MODULES = {
 # The six public entries are part of the exact v7 eleven-module admission set.
 # A matching count must not admit a substituted or missing public module.
 PUBLIC_MODULES = {
-    "msw_engine.__init__", "msw_engine.github_python_hub_once",
+    "msw_engine", "msw_engine.github_python_hub_once",
     "msw_engine.python_receipt_attestor", "msw_engine.python_task_pilot",
     "msw_engine.tasks", "msw_engine.wp_registry_staging",
 }
@@ -85,7 +85,8 @@ def preflight() -> dict | None:
                                / (name.rsplit(".", 1)[-1] + ".py"))
                            if item["source"] == "overlay"
                            else "/opt/render/project/src/msw-autonomous-engine/msw_engine/"
-                                + name.rsplit(".", 1)[-1] + ".py")
+                                + ("__init__.py" if name == "msw_engine"
+                                   else name.rsplit(".", 1)[-1] + ".py"))
                        for name, item in selected.items())):
             return None
         return report
