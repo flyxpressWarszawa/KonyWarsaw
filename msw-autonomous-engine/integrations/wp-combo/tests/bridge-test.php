@@ -16,8 +16,12 @@ function check($value, $message) { if (!$value) throw new RuntimeException($mess
 
 final class MSWPC_Store {
     public static array $state = [];
+    public static ?string $drop_next_key = null;
     public static function get_state($key, $default = null) { return self::$state[$key] ?? $default; }
-    public static function set_state($key, $value) { self::$state[$key] = $value; }
+    public static function set_state($key, $value) {
+        if (self::$drop_next_key === $key) { self::$drop_next_key = null; return; }
+        self::$state[$key] = $value;
+    }
     public static function seal($raw) { return base64_encode($raw); }
     public static function open($cipher) { return base64_decode($cipher, true); }
     public static function lock($key, $ttl) { return 'owned'; }
@@ -34,7 +38,7 @@ $data = ['name'=>'Test', 'email'=>'test@example.invalid', 'phone'=>'', 'message'
          'city'=>'Warszawa', 'service'=>'inne', 'preferred'=>'email'];
 MSWPC_Leads38::$rows[$id] = ['schema'=>'msw.lead38.v1','id'=>$id,'data'=>$data,
     'source'=>'https://wideodom.eu','created_at'=>120,'state'=>'satellite_pending'];
-$GLOBALS['responses'] = [503, 200];
+$GLOBALS['responses'] = [503, 503, 200];
 $GLOBALS['sent'] = [];
 function wp_safe_remote_post($url, $options) {
     check($url === MSWPC_RENDER_LEAD_ENDPOINT, 'unexpected endpoint');
@@ -58,11 +62,14 @@ check(($pending['opt_in_start_at'] ?? null) === 100, 'opt-in fence evidence miss
 check(MSWPC_Render_Lead_Bridge::requires_retention($id, 120, 'https://wideodom.eu'), 'pending must be retained');
 check(MSWPC_Render_Lead_Bridge::requires_retention($id, 121, 'https://wideodom.eu'), 'timestamp mismatch must retain fail-closed');
 check(MSWPC_Render_Lead_Bridge::requires_retention($id, 120, 'https://other.invalid'), 'origin mismatch must retain fail-closed');
+MSWPC_Store::$drop_next_key = 'render_lead_v1_' . $id;
+check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'retry_state_uncertain', 'lost retry state was reported as durable');
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'retry_same_event', '503 must stay pending');
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'idle', 'outage retry ignored backoff');
 MSWPC_Store::$state['render_lead_v1_' . $id]['next_attempt_at'] = 0; // clock advanced
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'delivered_verified', 'matching readback required');
-check(count($GLOBALS['sent']) === 2 && $GLOBALS['sent'][0] === $GLOBALS['sent'][1], 'retry changed body');
+check(count($GLOBALS['sent']) === 3 && $GLOBALS['sent'][0] === $GLOBALS['sent'][1]
+    && $GLOBALS['sent'][1] === $GLOBALS['sent'][2], 'retry changed body');
 check(MSWPC_Render_Lead_Bridge::acknowledged($id), 'ack not stored');
 $delivered = MSWPC_Store::$state['render_lead_v1_' . $id];
 check(!isset($delivered['cipher']), 'PII copy survived verified ACK');
