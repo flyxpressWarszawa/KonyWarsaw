@@ -169,7 +169,15 @@ final class MSWPC_Render_Lead_Bridge {
         $state['attempts'] = $attempts;
         $state['next_attempt_at'] = time() + min(1800, 60 * (2 ** min(5, $attempts - 1)));
         MSWPC_Store::set_state(self::key($id), $state); // Exact cipher/body remains unchanged.
-        return ['state'=>'retry_same_event'];
+        $saved = self::stored($id);
+        $confirmed = is_array($saved)
+            && ($saved['state'] ?? '') === 'pending'
+            && ($saved['attempts'] ?? null) === $attempts
+            && ($saved['next_attempt_at'] ?? null) === $state['next_attempt_at']
+            && ($saved['sha256'] ?? null) === ($state['sha256'] ?? null)
+            && ($saved['cipher'] ?? null) === ($state['cipher'] ?? null)
+            && self::checked($saved) !== false;
+        return ['state'=>$confirmed ? 'retry_same_event' : 'retry_state_uncertain'];
     }
     /** COMBO cleanup should retain its record until this returns true. */
     public static function acknowledged(string $id): bool {
