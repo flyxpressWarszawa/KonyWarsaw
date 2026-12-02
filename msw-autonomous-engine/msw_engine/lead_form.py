@@ -118,8 +118,10 @@ class PublicLeadForm:
             raise IntakeError("invalid_form", 422) from None
         if not self.verify_human(values["cf-turnstile-response"], ident):
             raise IntakeError("human_verification_failed", 403)
+        synthetic = name == "Próba techniczna" and email == "probe@example.invalid" and not phone
         event = {"schema": "msw.lead.v1", "source": self.source,
-                 "external_id": "render-" + ident, "contact": {"phone": phone, "email": email},
+                 "external_id": ("probe-" if synthetic else "render-") + ident,
+                 "contact": {"phone": phone, "email": email},
                  "client_name": name, "service": service, "location": city,
                  "description": message, "contact_permission": True}
         body = json.dumps(event, ensure_ascii=False, separators=(",", ":")).encode()
