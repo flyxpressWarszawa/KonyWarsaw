@@ -40,6 +40,9 @@ class ReceiptStatusProbeTest(unittest.TestCase):
         self.assertEqual(status['state'], 'matched')
         self.assertEqual(client.calls, [('status', {'job_id': 'job-1'})])
         self.assertEqual(status['request_count'], 1)
+        self.assertTrue(status['id_match'])
+        self.assertTrue(status['payload_digest_match'])
+        self.assertTrue(status['result_digest_match'])
         self.assertFalse(status['restart_authorized'])
         self.assertNotIn('job-1', str(status))
         self.assertNotIn('private', str(status))
@@ -50,6 +53,9 @@ class ReceiptStatusProbeTest(unittest.TestCase):
                              'result_sha256': 'c' * 64, 'state': 'completed'})
         status = probe(self.directory, client, now=200)
         self.assertEqual(status['state'], 'not_matched')
+        self.assertTrue(status['id_match'])
+        self.assertTrue(status['payload_digest_match'])
+        self.assertFalse(status['result_digest_match'])
         self.assertFalse(status['restart_authorized'])
 
     def test_no_request_during_cooldown_or_reserved_recovery_probe(self):
