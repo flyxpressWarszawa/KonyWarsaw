@@ -24,3 +24,8 @@ services:
         generateValue: true
       - key: HIDE_API_DOCS
         value: "1"
+      # Leave these unset until each source/worker has a reviewed, unique secret.
+      - key: OBSERVER_SOURCE_SECRETS_JSON
+        sync: false
+      - key: OBSERVER_HERMES_SECRET
+        sync: false
