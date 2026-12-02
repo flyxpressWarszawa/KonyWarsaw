@@ -169,6 +169,19 @@ class Worker:
         self.last_server_contact = int(time.time())
         if readback.get("state") not in {"completed", "failed"}:
             return self.defer_confirmation(receipt, "status_not_terminal")
+        # A terminal remote row with the same job and input but a different
+        # result cannot be repaired by replaying the local completion. In
+        # particular, WordPress can exhaust a lease without storing a result.
+        # Preserve the local receipt and stop automatic readback retries until
+        # the two outcomes have been independently adjudicated.
+        if (readback.get("id") == receipt["job_id"]
+                and readback.get("payload_sha256") == receipt["payload_sha256"]
+                and readback.get("result_sha256") != receipt["result_sha256"]):
+            self.journal.mark(receipt, "remote_terminal_conflict")
+            self.last_job_state = "remote_terminal_conflict"
+            print(json.dumps({"receipt_recovery": {"state": "held_remote_result_conflict"}}), flush=True)
+            return {"job_id": receipt["job_id"], "state": "remote_terminal_conflict",
+                    "server_ack_verified": False}
         if (readback.get("id") != receipt["job_id"]
                 or readback.get("payload_sha256") != receipt["payload_sha256"]
                 or readback.get("result_sha256") != receipt["result_sha256"]):
@@ -214,6 +227,8 @@ class Worker:
             raise TransportError("job_capability_mismatch")
         cached = self.journal.lookup(job["id"], job["payload_sha256"])
         if cached:
+            if cached["state"] == "remote_terminal_conflict":
+                raise TransportError("remote_terminal_conflict")
             result = json.loads(cached["result_json"])
             return self.journal.save(job, lease, result)
         context = multiprocessing.get_context("spawn")
@@ -393,6 +408,7 @@ class Worker:
             while not self.admission_stopped() and time.monotonic() < deadline:
                 time.sleep(min(1, max(0, deadline - time.monotonic())))
         return 0
+
 
 
 
