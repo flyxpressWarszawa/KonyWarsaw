@@ -62,11 +62,11 @@ The Blueprint declares these as unsynchronized secrets and leaves them unset. Th
 
 ## Integration gates
 
-The receiver and poll API are only one part of the bridge. The following integrations still require their own source-side code and credentials:
+The receiver and poll API are only one part of the bridge. Reusable server-side emitters are included in `observer/node-client.mjs`, `observer/python_client.py`, and `observer/wordpress-client.php`. They do not install themselves into any process. The following integrations still require source-side hooks and credentials:
 
-1. ChatGPT's managed MCP host must emit metadata from server-side tool wrappers. No global hook can observe unrelated ChatGPT conversations.
-2. COMBO/WordPress must call the endpoint server-side with its own HMAC secret. Current editorial metadata events do not automatically upload to this service.
-3. Render workers must emit their own health and workflow metadata. Logs and environment variables are not ingested automatically.
+1. ChatGPT's managed MCP host must call the Node emitter from server-side tool wrappers. No global hook can observe unrelated ChatGPT conversations.
+2. COMBO/WordPress must include the PHP helper and call it server-side with its own HMAC secret. Current editorial metadata events do not automatically upload to this service.
+3. Render workers must call the Python emitter for health and workflow metadata. Logs and environment variables are not ingested automatically.
 4. The Hermes worker must poll this feed and acknowledge authenticated receipts. This PR does not modify the active Hermes worker.
 
 Do not enable a source until its hook is reviewed and tested with synthetic metadata. Do not enable the Hermes feed until the exact worker identity is bound to the private token. Keep production actions and paid model calls out of the observer path.
