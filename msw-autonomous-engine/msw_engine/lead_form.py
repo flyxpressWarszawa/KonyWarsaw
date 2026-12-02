@@ -22,6 +22,70 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
+_RETRY_SCRIPT = r"""
+const f=document.getElementById('lead'),r=document.getElementById('result');
+const key='msw.lead.pending.v1',button=f.querySelector('button');
+let inFlight=false,locked=false,stored=null;
+function stop(reason){locked=true;button.disabled=true;r.textContent=reason;}
+const manual='Nie można bezpiecznie ponowić poprzedniego zgłoszenia. Skontaktuj się z MSW innym kanałem, podając identyfikator zgłoszenia. Nie wysyłaj nowego formularza.';
+try{
+  const raw=localStorage.getItem(key);
+  if(raw){
+    stored=JSON.parse(raw);
+    if(!stored||!/^[a-f0-9]{32}$/.test(stored.id)||!/^[0-9]{10,12}$/.test(stored.issued)||
+       !/^[a-f0-9]{64}$/.test(stored.proof)||!/^[a-f0-9]{64}$/.test(stored.digest)){
+      stop(manual);
+    }else if(Date.now()/1000-Number(stored.issued)>7200){
+      stop(manual+' Identyfikator: '+stored.id);
+    }else{
+      f.elements.submission_id.value=stored.id;
+      f.elements.issued_at.value=stored.issued;
+      f.elements.proof.value=stored.proof;
+      r.textContent='Poprzedni zapis nie został potwierdzony. Wpisz dokładnie te same dane i ponów. Identyfikator: '+stored.id;
+    }
+  }
+}catch{stop(manual);}
+async function digestFields(){
+  const names=['name','email','phone','service','city','message','consent'];
+  const values=names.map(name=>[name,f.elements[name].value]);
+  const bytes=new TextEncoder().encode(JSON.stringify(values));
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)))
+    .map(byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+f.addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(locked||inFlight)return;
+  inFlight=true;button.disabled=true;
+  try{
+    const digest=await digestFields();
+    if(stored&&stored.digest!==digest){stop(manual+' Identyfikator: '+stored.id);return;}
+    if(!stored){
+      stored={id:f.elements.submission_id.value,issued:f.elements.issued_at.value,
+              proof:f.elements.proof.value,digest};
+      localStorage.setItem(key,JSON.stringify(stored));
+    }
+    r.textContent='Zapisywanie…';
+    const x=await fetch(f.action,{method:'POST',body:new URLSearchParams(new FormData(f))});
+    const d=await x.json();
+    if(x.ok&&d.stored&&d.baza_readback_verified&&
+       d.external_id.endsWith(stored.id)){
+      localStorage.removeItem(key);stored=null;
+      r.textContent='Zgłoszenie zapisane. Identyfikator: '+d.external_id;
+      locked=true;
+    }else{
+      r.textContent=x.status===503?'Nie potwierdzono zapisu. Ponów ten sam formularz. Identyfikator: '+stored.id:
+        'Nie potwierdzono zgłoszenia. Skontaktuj się z MSW innym kanałem, podając identyfikator: '+stored.id;
+      window.turnstile?.reset();
+    }
+  }catch{
+    if(stored){r.textContent='Brak potwierdzenia zapisu. Ponów ten sam formularz. Identyfikator: '+stored.id;}
+    else{stop('Nie można bezpiecznie zachować identyfikatora. Skontaktuj się z MSW innym kanałem.');}
+    window.turnstile?.reset();
+  }finally{inFlight=false;if(!locked)button.disabled=false;}
+});
+"""
+
+
 class TurnstileVerifier:
     def __init__(self, secret: str, hostname: str):
         if len(secret) < 20 or not re.fullmatch(r"[a-z0-9.-]+", hostname):
@@ -85,12 +149,7 @@ class PublicLeadForm:
                 f"<label><input type='checkbox' name='consent' value='yes' required> Zgadzam się na kontakt w sprawie zgłoszenia i potwierdzam zapoznanie się z informacją powyżej. <a href='{escape(self.privacy_url, quote=True)}' rel='noopener noreferrer'>Polityka prywatności</a></label>"
                 "<button type='submit'>Wyślij zgłoszenie</button></form><p id='result' role='status'></p>"
                 "<script src='https://challenges.cloudflare.com/turnstile/v0/api.js' async defer></script>"
-                "<script>document.getElementById('lead').addEventListener('submit',async e=>{"
-                "e.preventDefault();const f=e.target,r=document.getElementById('result');r.textContent='Zapisywanie…';"
-                "try{const x=await fetch(f.action,{method:'POST',body:new URLSearchParams(new FormData(f))});"
-                "const d=await x.json();if(x.ok&&d.stored&&d.baza_readback_verified){r.textContent='Zgłoszenie zapisane. Identyfikator: '+d.external_id;f.querySelector('button').disabled=true;}"
-                "else{r.textContent=x.status===503?'Nie potwierdzono zapisu. Spróbuj ponownie tym samym formularzem.':'Nie zapisano zgłoszenia: '+(d.error||'błąd');window.turnstile?.reset();}}"
-                "catch{r.textContent='Brak potwierdzenia zapisu. Spróbuj ponownie tym samym formularzem.';window.turnstile?.reset();}});</script></html>")
+                "<script>" + _RETRY_SCRIPT + "</script></html>")
 
     def accept(self, raw: bytes, *, now: int | None = None) -> dict:
         now = int(time.time()) if now is None else now

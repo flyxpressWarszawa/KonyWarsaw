@@ -2,6 +2,8 @@
 import hashlib
 import json
 import re
+import shutil
+import subprocess
 import threading
 import time
 import unittest
@@ -11,7 +13,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from msw_engine.lead_delivery import DeliveryUnavailable
-from msw_engine.lead_form import PublicLeadForm, TurnstileVerifier
+from msw_engine.lead_form import PublicLeadForm, TurnstileVerifier, _RETRY_SCRIPT
 from msw_engine.lead_intake import IntakeError
 from msw_engine.lead_proxy import LeadProxy, create_server
 
@@ -60,6 +62,65 @@ class FormTest(unittest.TestCase):
         self.assertIn("Cloudflare Turnstile (ochrona przed spamem)", page)
         self.assertIn("prywatnej Bazy MSW", page)
         self.assertIn("rel='noopener noreferrer'", page)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for browser retry simulation")
+    def test_browser_close_reuses_identity_without_storing_contact_details(self):
+        harness = r"""
+const vm=require('node:vm'),assert=require('node:assert/strict');
+const {webcrypto}=require('node:crypto'),script=require('node:fs').readFileSync(0,'utf8');
+const saved=new Map(),initial=1796220000;
+const base={name:'Klient testowy',email:'probe@example.invalid',phone:'',
+  service:'Serwis bramy',city:'Warszawa',message:'Techniczny opis testowego zgłoszenia.',
+  consent:'yes',website:'','cf-turnstile-response':'challenge-token'};
+function page(id,answer,now=initial+1){
+  const elements=Object.fromEntries(Object.entries({...base,submission_id:id,
+    issued_at:String(initial),proof:'a'.repeat(64)}).map(([k,v])=>[k,{value:v}]));
+  const button={disabled:false},result={textContent:''},handlers={};
+  const form={elements,action:'/v1/public-leads',querySelector:()=>button,
+    addEventListener:(event,handler)=>handlers[event]=handler};
+  const storage={getItem:k=>saved.get(k)||null,setItem:(k,v)=>saved.set(k,v),
+    removeItem:k=>saved.delete(k)};
+  let calls=0;
+  const context={document:{getElementById:id=>id==='lead'?form:result},
+    localStorage:storage,crypto:webcrypto,TextEncoder,URLSearchParams,
+    FormData:class{*[Symbol.iterator](){for(const [k,v] of Object.entries(elements))yield [k,v.value]}},
+    fetch:async(_url,options)=>{calls++;return answer(options)},
+    Date:class extends Date{static now(){return now*1000}},window:{turnstile:{reset(){}}}};
+  vm.runInNewContext(script,context);
+  return {form,button,result,submit:()=>handlers.submit({preventDefault(){}}),calls:()=>calls};
+}
+(async()=>{
+  const one=page('1'.repeat(32),async()=>({ok:false,status:503,json:async()=>({error:'delivery_unavailable'})}));
+  await one.submit();
+  assert.equal(one.calls(),1);
+  const pending=saved.get('msw.lead.pending.v1');
+  assert.ok(pending);
+  assert.ok(!pending.includes('probe@example.invalid'));
+  assert.ok(!pending.includes('Techniczny opis'));
+  assert.equal(JSON.parse(pending).id,'1'.repeat(32));
+  const two=page('2'.repeat(32),async options=>{
+    const body=String(options.body);
+    assert.ok(body.includes('submission_id='+('1'.repeat(32))));
+    return {ok:true,status:200,json:async()=>({stored:true,baza_readback_verified:true,
+      external_id:'render-'+('1'.repeat(32))})};
+  });
+  assert.equal(two.form.elements.submission_id.value,'1'.repeat(32));
+  await two.submit();
+  assert.equal(two.calls(),1);
+  assert.equal(saved.size,0);
+  assert.equal(two.button.disabled,true);
+  const expired=JSON.stringify({id:'3'.repeat(32),issued:String(initial-7201),
+    proof:'a'.repeat(64),digest:'b'.repeat(64)});
+  saved.set('msw.lead.pending.v1',expired);
+  const three=page('4'.repeat(32),async()=>{throw Error('must not fetch')});
+  await three.submit();
+  assert.equal(three.calls(),0);
+  assert.equal(three.button.disabled,true);
+})().catch(err=>{console.error(err);process.exitCode=1});
+"""
+        result = subprocess.run(["node", "-e", harness], input=_RETRY_SCRIPT,
+                                text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_receipt_only_after_matching_readback_and_exact_retry(self):
         self.form.test_only = False

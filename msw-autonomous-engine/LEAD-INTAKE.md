@@ -65,14 +65,22 @@ settings. The existing `MSW_INTAKE_SECRETS_JSON` must include
 
 The form uses an HMAC-bound submission identity, consent, honeypot, bounded
 fields and server-side Cloudflare Turnstile verification of success, hostname
-and action. A retry sends the same event identity and exact normalized body.
+and action. Before the browser sends a form, it stores only its opaque ID,
+time, proof and a digest of the entered fields in same-origin local storage.
+After browser closure it reuses that ID only when the user enters exactly the
+same fields; no customer text or contact detail is stored in the browser's
+retry record. A different body or expired two-hour proof blocks submission
+and directs the user to contact MSW with the ID for manual reconciliation.
+A retry sends the same event identity and exact normalized body.
 The server returns success only after matching Baza D1 write/readback; Baza
 unavailable means HTTP 503 with the form still displayed for retry, and a
 changed payload under the same ID means 409. No messages, jobs or payments are
-created by this route. A closed browser during a 503 can lose an unacknowledged
-submission, and the Free service may sleep or hit quotas: do not claim a
-guaranteed intake SLA. Before routing real clients, verify the privacy link,
-Turnstile widget, cold start, 503 UX and a synthetic write/readback/cleanup.
+created by this route. Browser storage may be unavailable, cleared or shared;
+the form fails closed if it cannot retain its ID before sending, and manual
+reconciliation is required after storage loss or proof expiry. The Free service
+may sleep or hit quotas: do not claim a guaranteed intake SLA. Before routing
+real clients, verify the privacy link, Turnstile widget, cold start, 503 UX
+and a synthetic write/readback/cleanup.
 
 Enabling `MSW_PUBLIC_FORM_ENABLED=1` alone exposes only a synthetic test mode:
 the form rejects customer details with 403. Only the exact fake identity
