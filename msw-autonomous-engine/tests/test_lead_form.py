@@ -1,0 +1,147 @@
+"""Direct Render form cannot acknowledge a lead before verified Baza storage."""
+import hashlib
+import json
+import re
+import threading
+import time
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from msw_engine.lead_delivery import DeliveryUnavailable
+from msw_engine.lead_form import PublicLeadForm, TurnstileVerifier
+from msw_engine.lead_intake import IntakeError
+from msw_engine.lead_proxy import LeadProxy, create_server
+
+
+SOURCE = "mobilny-serwis-warszawa.pl"
+SECRET = "local-source-secret-32-characters-minimum"
+FORM_SECRET = "local-form-secret-32-characters-minimum"
+NOW = 1796220000
+
+
+def fields(page):
+    def hidden(name):
+        return re.search(r"name='" + name + r"' value='([^']+)'", page).group(1)
+    return {"submission_id": hidden("submission_id"), "issued_at": hidden("issued_at"),
+            "proof": hidden("proof"), "name": "Klient testowy", "email": "probe@example.invalid",
+            "phone": "", "service": "Serwis bramy", "city": "Warszawa",
+            "message": "Techniczny opis testowego zgłoszenia.", "consent": "yes",
+            "website": "", "cf-turnstile-response": "challenge-token"}
+
+
+class FormTest(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        self.tokens = []
+        def send(raw):
+            self.calls.append(raw)
+            event = json.loads(raw)
+            return {"schema": "msw.lead-delivery.v1", "stored": True, "readback_verified": True,
+                    "source": event["source"], "external_id": event["external_id"],
+                    "body_sha256": hashlib.sha256(raw).hexdigest(), "lead_id": "lead:" + "a" * 64}
+        self.proxy = LeadProxy({SOURCE: SECRET}, send)
+        self.form = PublicLeadForm(self.proxy, source=SOURCE, source_secret=SECRET,
+                                   form_secret=FORM_SECRET, site_key="site-key",
+                                   privacy_url="https://mobilny-serwis-warszawa.pl/prywatnosc/",
+                                   verify_human=lambda token, ident: self.tokens.append((token, ident)) or True)
+        self.values = fields(self.form.page(now=NOW))
+
+    def raw(self, values=None):
+        return urlencode(values or self.values).encode()
+
+    def test_receipt_only_after_matching_readback_and_exact_retry(self):
+        first = self.form.accept(self.raw(), now=NOW + 1)
+        second = self.form.accept(self.raw(), now=NOW + 2)
+        self.assertEqual(first, second)
+        self.assertTrue(first["baza_readback_verified"])
+        self.assertEqual(self.calls, [self.calls[0], self.calls[0]])
+        self.assertNotIn("probe@example.invalid", json.dumps(first))
+        changed = dict(self.values, message="Inny techniczny opis zgłoszenia testowego.")
+        self.assertNotEqual(hashlib.sha256(self.raw(changed)).hexdigest(), hashlib.sha256(self.raw()).hexdigest())
+
+    def test_invalid_proof_honeypot_and_missing_consent_never_send(self):
+        for values in [dict(self.values, proof="0" * 64),
+                       dict(self.values, website="filled"), dict(self.values, consent="no")]:
+            with self.assertRaises(IntakeError) as error:
+                self.form.accept(self.raw(values), now=NOW + 1)
+            self.assertEqual(error.exception.status, 422)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.tokens, [])
+
+    def test_failed_human_verification_and_baza_timeout_never_ack(self):
+        self.form.verify_human = lambda *_: False
+        with self.assertRaises(IntakeError) as error:
+            self.form.accept(self.raw(), now=NOW + 1)
+        self.assertEqual(error.exception.status, 403)
+        self.assertEqual(self.calls, [])
+        self.form.verify_human = lambda *_: True
+        self.proxy.send = lambda _: (_ for _ in ()).throw(DeliveryUnavailable("unknown"))
+        with self.assertRaises(IntakeError) as error:
+            self.form.accept(self.raw(), now=NOW + 1)
+        self.assertEqual(error.exception.status, 503)
+
+    def test_http_route_is_off_by_default(self):
+        server = create_server(self.proxy, 0, host="127.0.0.1")
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}/zgloszenie"
+        with self.assertRaises(HTTPError) as error:
+            urlopen(url, timeout=3)
+        self.assertEqual(error.exception.code, 404)
+
+    def test_http_route_when_enabled_returns_verified_receipt(self):
+        server = create_server(self.proxy, 0, host="127.0.0.1", public_form=self.form)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}"
+        with urlopen(url + "/zgloszenie", timeout=3) as response:
+            page = response.read().decode()
+        values = fields(page)
+        request = Request(url + "/v1/public-leads", data=self.raw(values),
+                          headers={"Content-Type": "application/x-www-form-urlencoded"}, method="POST")
+        with urlopen(request, timeout=3) as response:
+            result = json.load(response)
+        self.assertEqual(result["stored"], True)
+        self.assertEqual(result["baza_readback_verified"], True)
+
+    def test_turnstile_requires_matching_hostname_and_action(self):
+        class FakeResponse:
+            def __init__(self, value):
+                self.value = value
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                return False
+            def read(self, _):
+                return json.dumps(self.value).encode()
+        class FakeOpener:
+            def __init__(self, value):
+                self.value = value
+            def open(self, request, timeout):
+                self.assert_request(request, timeout)
+                return FakeResponse(self.value)
+            def assert_request(self, request, timeout):
+                self.test_case.assertEqual(request.full_url, "https://challenges.cloudflare.com/turnstile/v0/siteverify")
+                self.test_case.assertEqual(timeout, 8)
+        verifier = TurnstileVerifier("local-turnstile-secret-32-characters", "msw-lead-ingress-pilot.onrender.com")
+        for value, expected in [
+            ({"success": True, "hostname": "msw-lead-ingress-pilot.onrender.com", "action": "msw_lead"}, True),
+            ({"success": True, "hostname": "foreign.example", "action": "msw_lead"}, False),
+            ({"success": True, "hostname": "msw-lead-ingress-pilot.onrender.com", "action": "other"}, False),
+            ({"success": False, "hostname": "msw-lead-ingress-pilot.onrender.com", "action": "msw_lead"}, False),
+        ]:
+            fake = FakeOpener(value)
+            fake.test_case = self
+            with patch("msw_engine.lead_form.build_opener", return_value=fake):
+                self.assertEqual(verifier("challenge-token", self.values["submission_id"]), expected)
+
+
+if __name__ == "__main__":
+    unittest.main()
