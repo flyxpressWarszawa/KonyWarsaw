@@ -81,4 +81,22 @@ check(!MSWPC_Render_Lead_Bridge::acknowledged($other), 'mismatch became terminal
 MSWPC_Store::$state['render_lead_v1_' . $other]['next_attempt_at'] = 0; // clock advanced
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'held_conflict', 'conflict not held');
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'idle', 'conflict was resent');
+
+// An eligible record older than the newest 50 must be revisited on a later tick.
+$older = str_repeat('c', 24);
+$older_row = array_replace(MSWPC_Leads38::$rows[$id], ['id'=>$older]);
+MSWPC_Store::$state = [];
+MSWPC_Leads38::$rows = [$older=>$older_row];
+for ($n = 1; $n <= 55; $n++) {
+    $newer = sprintf('%024x', $n);
+    MSWPC_Leads38::$rows[$newer] = array_replace($older_row,
+        ['id'=>$newer, 'created_at'=>99]); // outside the opt-in fence
+}
+$GLOBALS['responses'] = [200];
+$GLOBALS['sent'] = [];
+check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'idle', 'first bounded scan should skip older record');
+check(count($GLOBALS['sent']) === 0, 'old record sent from fixed recent window');
+check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'delivered_verified', 'older pending record was stranded');
+check(count($GLOBALS['sent']) === 1, 'unexpected duplicate or newer record sent');
+check(MSWPC_Render_Lead_Bridge::acknowledged($older), 'older record has no verified ACK');
 echo "bridge test PASS\n";
