@@ -117,11 +117,13 @@ class PublicLeadForm:
                 raise ValueError("fields")
         except (UnicodeDecodeError, ValueError, KeyError):
             raise IntakeError("invalid_form", 422) from None
-        if not self.verify_human(values["cf-turnstile-response"], ident):
-            raise IntakeError("human_verification_failed", 403)
         synthetic = name == "Próba techniczna" and email == "probe@example.invalid" and not phone
+        # Test-only mode must reject customer details before calling Turnstile.
+        # This keeps personal data inside MSW while the public route is not live.
         if self.test_only and not synthetic:
             raise IntakeError("test_only", 403)
+        if not self.verify_human(values["cf-turnstile-response"], ident):
+            raise IntakeError("human_verification_failed", 403)
         event = {"schema": "msw.lead.v1", "source": self.source,
                  "external_id": ("probe-" if synthetic else "render-") + ident,
                  "contact": {"phone": phone, "email": email},
@@ -131,3 +133,4 @@ class PublicLeadForm:
         stamp = str(now)
         signature = "v1=" + hmac.new(self.source_secret.encode(), stamp.encode() + b"." + body, hashlib.sha256).hexdigest()
         return self.proxy.accept(body, stamp, signature, now=now)
+
