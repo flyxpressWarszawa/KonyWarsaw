@@ -5,6 +5,7 @@ not create a job, contact a customer, or forward data to another system.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -95,10 +96,15 @@ class LeadInbox:
                        "PRIMARY KEY(source, external_id))")
         os.chmod(self.path, 0o600)
 
+    @contextmanager
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=10)
-        db.execute("PRAGMA journal_mode=WAL")
-        return db
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            with db:
+                yield db
+        finally:
+            db.close()
 
     def accept(self, raw: bytes, timestamp: str, signature: str, *, now: int | None = None) -> dict:
         event = _event(raw)
