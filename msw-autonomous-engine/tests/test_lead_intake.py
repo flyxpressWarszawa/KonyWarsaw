@@ -53,6 +53,12 @@ class IntakeTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM leads").fetchone()[0], 1)
         self.assertEqual(self.inbox.path.stat().st_mode & 0o777, 0o600)
 
+    def test_database_connection_is_closed_after_context(self):
+        with self.inbox._connect() as db:
+            self.assertEqual(db.execute("SELECT 1").fetchone()[0], 1)
+        with self.assertRaises(sqlite3.ProgrammingError):
+            db.execute("SELECT 1")
+
     def test_satellite_has_separate_identity_and_secret(self):
         self.accept()
         self.accept(event("wideodom.eu"), source_secret=self.secrets["wideodom.eu"])
