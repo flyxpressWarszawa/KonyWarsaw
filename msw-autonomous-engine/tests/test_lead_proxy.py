@@ -108,6 +108,82 @@ class ProxyTest(unittest.TestCase):
         self.assertNotIn("+48123456789", json.dumps(ack))
 
 
+class ComboPreflightTest(unittest.TestCase):
+    SOURCE = "mobilny-serwis-warszawa.pl"
+
+    def setUp(self):
+        self.calls = []
+        self.proxy = LeadProxy({self.SOURCE: SECRET}, self.calls.append)
+
+    def signed_preflight(self, *, timestamp=None, extra=None):
+        value = {"schema": "msw.combo-preflight.v1", "source": self.SOURCE,
+                 "nonce": "a" * 32}
+        if extra:
+            value.update(extra)
+        raw = json.dumps(value, separators=(",", ":")).encode()
+        stamp = str(int(time.time()) if timestamp is None else timestamp)
+        signature = "v1=" + hmac.new(
+            SECRET.encode(), stamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
+        return raw, stamp, signature
+
+    def server(self, *, enabled):
+        server = create_server(self.proxy, 0, host="127.0.0.1",
+                               combo_secret_overlay_configured=enabled)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    def request(self, server, raw, stamp, signature):
+        return Request(f"http://127.0.0.1:{server.server_port}/v1/combo-preflight",
+                       raw, {"Content-Type": "application/json",
+                             "X-MSW-Timestamp": stamp,
+                             "X-MSW-Signature": signature}, method="POST")
+
+    def test_preflight_is_hidden_without_managed_overlay(self):
+        server = self.server(enabled=False)
+        raw, stamp, signature = self.signed_preflight()
+        with self.assertRaises(HTTPError) as failed:
+            urlopen(self.request(server, raw, stamp, signature), timeout=3)
+        self.assertEqual(failed.exception.code, 404)
+        self.assertEqual(self.calls, [])
+
+    def test_valid_preflight_proves_signature_without_baza_write(self):
+        server = self.server(enabled=True)
+        raw, stamp, signature = self.signed_preflight()
+        with urlopen(self.request(server, raw, stamp, signature), timeout=3) as response:
+            receipt = json.load(response)
+        self.assertEqual(receipt["schema"], "msw.combo-preflight-receipt.v1")
+        self.assertTrue(receipt["signature_verified"])
+        self.assertEqual(receipt["nonce"], "a" * 32)
+        self.assertEqual(receipt["body_sha256"], hashlib.sha256(raw).hexdigest())
+        self.assertEqual(self.calls, [])
+        self.assertNotIn(SECRET, json.dumps(receipt))
+
+    def test_bad_signature_and_stale_timestamp_fail_closed(self):
+        server = self.server(enabled=True)
+        raw, stamp, _ = self.signed_preflight()
+        stale_stamp = str(int(time.time()) - 301)
+        stale_signature = "v1=" + hmac.new(
+            SECRET.encode(), stale_stamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
+        for bad_stamp, signature in [
+                (stamp, "v1=" + "0" * 64), (stale_stamp, stale_signature)]:
+            with self.assertRaises(HTTPError) as failed:
+                urlopen(self.request(server, raw, bad_stamp, signature), timeout=3)
+            self.assertEqual(failed.exception.code, 401)
+        self.assertEqual(self.calls, [])
+
+    def test_preflight_rejects_customer_fields_and_extra_keys(self):
+        server = self.server(enabled=True)
+        raw, stamp, signature = self.signed_preflight(
+            extra={"email": "client@example.invalid"})
+        with self.assertRaises(HTTPError) as failed:
+            urlopen(self.request(server, raw, stamp, signature), timeout=3)
+        self.assertEqual(failed.exception.code, 422)
+        self.assertEqual(self.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()
 
