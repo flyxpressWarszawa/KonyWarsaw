@@ -56,8 +56,16 @@ class FormTest(unittest.TestCase):
         return urlencode(values or self.values).encode()
 
     def enable_live(self):
-        self.form.test_only = False
-        self.form.privacy_disclosure_verified = True
+        gate = PrivacyDisclosureGate(lambda: True)
+        self.assertTrue(gate(force=True))
+        self.form = PublicLeadForm(self.proxy, source=SOURCE, source_secret=SECRET,
+                                   form_secret=FORM_SECRET, site_key="site-key",
+                                   privacy_url="https://mobilny-serwis-warszawa.pl/prywatnosc/",
+                                   verify_human=lambda token, ident:
+                                       self.tokens.append((token, ident)) or True,
+                                   test_only=False, privacy_disclosure_verified=True,
+                                   privacy_gate=gate)
+        self.values = fields(self.form.page(now=NOW))
 
     def test_live_form_requires_verified_external_disclosure(self):
         with self.assertRaisesRegex(ValueError, "privacy_disclosure_unverified"):
