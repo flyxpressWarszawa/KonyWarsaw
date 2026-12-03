@@ -9,11 +9,20 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from msw_engine.lead_delivery import DeliveryConflict, DeliveryUnavailable
-from msw_engine.lead_proxy import LeadProxy, create_server, load_source_secrets
+from msw_engine.lead_proxy import ComboCronHeartbeat, LeadProxy, create_server, load_source_secrets
 from test_lead_intake import SECRET, event, signed
 
 
 class ProxyTest(unittest.TestCase):
+    def test_cron_heartbeat_expires_fail_closed(self):
+        now = [100.0]
+        heartbeat = ComboCronHeartbeat(max_age_seconds=90, clock=lambda: now[0])
+        self.assertFalse(heartbeat.fresh())
+        heartbeat.record()
+        self.assertTrue(heartbeat.fresh())
+        now[0] += 91
+        self.assertFalse(heartbeat.fresh())
+
     def test_scoped_combo_secret_overlay_preserves_other_sources(self):
         original = {"mobilny-serwis-warszawa.pl": "a" * 40, "wideodom.eu": "b" * 40}
         env = {"MSW_INTAKE_SECRETS_JSON": json.dumps(original)}
@@ -97,6 +106,9 @@ class ProxyTest(unittest.TestCase):
              "combo_sender_confirmed": False, "combo_cron_confirmed": True},
             {"combo_secret_overlay_configured": True,
              "combo_sender_confirmed": True, "combo_cron_confirmed": False},
+            # Static configuration alone must not survive a missed cron heartbeat.
+            {"combo_secret_overlay_configured": True,
+             "combo_sender_confirmed": True, "combo_cron_confirmed": True},
         ]
         for flags in cases:
             with self.subTest(flags=flags):
@@ -126,7 +138,33 @@ class ProxyTest(unittest.TestCase):
         thread.start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        url = f"http://127.0.0.1:{server.server_port}/v1/leads"
+        base_url = f"http://127.0.0.1:{server.server_port}"
+        heartbeat_value = {"schema": "msw.combo-cron-heartbeat.v1",
+                           "source": "mobilny-serwis-warszawa.pl",
+                           "nonce": "d" * 32}
+        heartbeat_raw = json.dumps(heartbeat_value, separators=(",", ":")).encode()
+        heartbeat_stamp = str(int(time.time()))
+        heartbeat_signature = "v1=" + hmac.new(
+            SECRET.encode(), heartbeat_stamp.encode() + b"." + heartbeat_raw,
+            hashlib.sha256).hexdigest()
+        heartbeat_request = Request(
+            base_url + "/v1/combo-cron-heartbeat", heartbeat_raw,
+            {"X-MSW-Timestamp": heartbeat_stamp,
+             "X-MSW-Signature": heartbeat_signature,
+             "Content-Type": "application/json"}, method="POST")
+        with urlopen(heartbeat_request, timeout=3) as response:
+            heartbeat_receipt = json.load(response)
+        self.assertEqual(heartbeat_receipt["schema"],
+                         "msw.combo-cron-heartbeat-receipt.v1")
+        with urlopen(base_url + "/health", timeout=3) as response:
+            health = json.load(response)
+        self.assertTrue(health["combo_cron_configured"])
+        self.assertTrue(health["combo_cron_fresh"])
+        self.assertTrue(health["combo_cron_confirmed"])
+        self.assertTrue(health["combo_intake_ready"])
+        self.assertEqual(self.calls, [])
+
+        url = base_url + "/v1/leads"
         def request():
             return Request(url, self.raw, {"X-MSW-Timestamp": self.stamp,
                        "X-MSW-Signature": self.signature, "Content-Type": "application/json"}, method="POST")
@@ -194,6 +232,30 @@ class ComboPreflightTest(unittest.TestCase):
         self.assertEqual(receipt["body_sha256"], hashlib.sha256(raw).hexdigest())
         self.assertEqual(self.calls, [])
         self.assertNotIn(SECRET, json.dumps(receipt))
+
+    def test_heartbeat_is_hidden_without_confirmed_external_cron(self):
+        server = create_server(self.proxy, 0, host="127.0.0.1",
+                               combo_secret_overlay_configured=True,
+                               combo_cron_confirmed=False)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        value = {"schema": "msw.combo-cron-heartbeat.v1", "source": self.SOURCE,
+                 "nonce": "b" * 32}
+        raw = json.dumps(value, separators=(",", ":")).encode()
+        stamp = str(int(time.time()))
+        signature = "v1=" + hmac.new(
+            SECRET.encode(), stamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
+        request = Request(
+            f"http://127.0.0.1:{server.server_port}/v1/combo-cron-heartbeat",
+            raw, {"Content-Type": "application/json",
+                  "X-MSW-Timestamp": stamp,
+                  "X-MSW-Signature": signature}, method="POST")
+        with self.assertRaises(HTTPError) as failed:
+            urlopen(request, timeout=3)
+        self.assertEqual(failed.exception.code, 404)
+        self.assertEqual(self.calls, [])
 
     def test_bad_signature_and_stale_timestamp_fail_closed(self):
         server = self.server(enabled=True)
