@@ -367,7 +367,9 @@ function page(id,answer,now=initial+1,seed=base){
         self.assertFalse(health["combo_cron_fresh"])
         self.assertFalse(health["combo_cron_confirmed"])
         self.assertEqual(health["combo_blockers"], [
-            "sender_preflight_missing_or_stale", "heartbeat_missing_or_stale"])
+            "sender_preflight_missing_or_stale", "heartbeat_missing_or_stale",
+            "privacy_disclosure_unverified"])
+        self.assertFalse(health["privacy_disclosure_verified"])
         self.assertFalse(health["combo_intake_ready"])
         self.assertFalse(health["customer_traffic_enabled"])
 
