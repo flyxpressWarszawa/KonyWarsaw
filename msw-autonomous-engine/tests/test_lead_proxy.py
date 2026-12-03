@@ -101,6 +101,12 @@ class ProxyTest(unittest.TestCase):
             second = json.load(response)
         self.assertEqual(first["state"], "ready")
         self.assertTrue(first["combo_secret_overlay_configured"])
+        self.assertFalse(first["combo_sender_configured"])
+        self.assertFalse(first["combo_sender_fresh"])
+        self.assertFalse(first["combo_sender_confirmed"])
+        self.assertIsNone(first["combo_sender_last_verified_source"])
+        self.assertIsNone(first["combo_sender_age_seconds"])
+        self.assertEqual(first["combo_sender_max_age_seconds"], 5400)
         self.assertFalse(first["public_form_enabled"])
         self.assertFalse(first["public_form_live"])
         self.assertFalse(first["combo_intake_ready"])
@@ -157,6 +163,29 @@ class ProxyTest(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         base_url = f"http://127.0.0.1:{server.server_port}"
+        preflight_value = {"schema": "msw.combo-preflight.v1",
+                           "source": "mobilny-serwis-warszawa.pl",
+                           "nonce": "c" * 32}
+        preflight_raw = json.dumps(preflight_value, separators=(",", ":")).encode()
+        preflight_stamp = str(int(time.time()))
+        preflight_signature = "v1=" + hmac.new(
+            SECRET.encode(), preflight_stamp.encode() + b"." + preflight_raw,
+            hashlib.sha256).hexdigest()
+        preflight_request = Request(
+            base_url + "/v1/combo-preflight", preflight_raw,
+            {"X-MSW-Timestamp": preflight_stamp,
+             "X-MSW-Signature": preflight_signature,
+             "Content-Type": "application/json"}, method="POST")
+        with urlopen(preflight_request, timeout=3) as response:
+            preflight_receipt = json.load(response)
+        self.assertEqual(preflight_receipt["schema"],
+                         "msw.combo-preflight-receipt.v1")
+        with self.assertRaises(HTTPError) as preflight_replay:
+            urlopen(preflight_request, timeout=3)
+        self.assertEqual(preflight_replay.exception.code, 409)
+        self.assertEqual(json.load(preflight_replay.exception)["error"],
+                         "preflight_replay")
+
         heartbeat_value = {"schema": "msw.combo-cron-heartbeat.v1",
                            "source": "mobilny-serwis-warszawa.pl",
                            "nonce": "d" * 32}
@@ -176,6 +205,14 @@ class ProxyTest(unittest.TestCase):
                          "msw.combo-cron-heartbeat-receipt.v1")
         with urlopen(base_url + "/health", timeout=3) as response:
             health = json.load(response)
+        self.assertTrue(health["combo_sender_configured"])
+        self.assertTrue(health["combo_sender_fresh"])
+        self.assertTrue(health["combo_sender_confirmed"])
+        self.assertEqual(health["combo_sender_last_verified_source"],
+                         "mobilny-serwis-warszawa.pl")
+        self.assertGreaterEqual(health["combo_sender_age_seconds"], 0)
+        self.assertLessEqual(health["combo_sender_age_seconds"], 1)
+        self.assertEqual(health["combo_sender_max_age_seconds"], 5400)
         self.assertTrue(health["combo_cron_configured"])
         self.assertTrue(health["combo_cron_fresh"])
         self.assertTrue(health["combo_cron_confirmed"])
