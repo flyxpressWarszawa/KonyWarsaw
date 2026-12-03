@@ -25,10 +25,26 @@ class _NoRedirect(HTTPRedirectHandler):
 
 _RETRY_SCRIPT = r"""
 const f=document.getElementById('lead'),r=document.getElementById('result');
-const key='msw.lead.pending.v1',button=f.querySelector('button');
+const key='msw.lead.pending.v2',button=f.querySelector('button');
+const names=['name','email','phone','service','city','message'];
 let inFlight=false,locked=false,stored=null;
 function stop(reason){locked=true;button.disabled=true;r.textContent=reason;}
 const manual='Nie można bezpiecznie ponowić poprzedniego zgłoszenia. Skontaktuj się z MSW innym kanałem, podając identyfikator zgłoszenia. Nie wysyłaj nowego formularza.';
+function validFields(value){
+  if(!value||typeof value!=='object'||Array.isArray(value))return false;
+  const limits={name:180,email:254,phone:40,service:240,city:220,message:4000};
+  return names.every(name=>typeof value[name]==='string'&&value[name].length<=limits[name])
+    && value.consent===true;
+}
+function snapshotFields(){
+  return Object.assign(Object.fromEntries(names.map(name=>[name,f.elements[name].value])),
+                       {consent:f.elements.consent.checked===true});
+}
+function blockExpired(value){
+  try{localStorage.setItem(key,JSON.stringify({id:value.id,issued:value.issued,
+    proof:value.proof,digest:value.digest,blocked:true}));}catch{}
+  stop(manual+' Identyfikator: '+value.id);
+}
 try{
   const raw=localStorage.getItem(key);
   if(raw){
@@ -36,19 +52,25 @@ try{
     if(!stored||!/^[a-f0-9]{32}$/.test(stored.id)||!/^[0-9]{10,12}$/.test(stored.issued)||
        !/^[a-f0-9]{64}$/.test(stored.proof)||!/^[a-f0-9]{64}$/.test(stored.digest)){
       stop(manual);
+    }else if(stored.blocked===true){
+      stop(manual+' Identyfikator: '+stored.id);
     }else if(Date.now()/1000-Number(stored.issued)>7200){
+      blockExpired(stored);
+    }else if(!validFields(stored.fields)){
       stop(manual+' Identyfikator: '+stored.id);
     }else{
       f.elements.submission_id.value=stored.id;
       f.elements.issued_at.value=stored.issued;
       f.elements.proof.value=stored.proof;
-      r.textContent='Poprzedni zapis nie został potwierdzony. Wpisz dokładnie te same dane i ponów. Identyfikator: '+stored.id;
+      names.forEach(name=>{f.elements[name].value=stored.fields[name];});
+      f.elements.consent.checked=stored.fields.consent;
+      r.textContent='Przywrócono niepotwierdzone zgłoszenie. Ponów wysyłkę. Identyfikator: '+stored.id;
     }
   }
 }catch{stop(manual);}
 async function digestFields(){
-  const names=['name','email','phone','service','city','message','consent'];
   const values=names.map(name=>[name,f.elements[name].value]);
+  values.push(['consent',f.elements.consent.checked?'yes':'no']);
   const bytes=new TextEncoder().encode(JSON.stringify(values));
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)))
     .map(byte=>byte.toString(16).padStart(2,'0')).join('');
@@ -61,9 +83,10 @@ f.addEventListener('submit',async e=>{
     const digest=await digestFields();
     if(stored&&stored.digest!==digest){stop(manual+' Identyfikator: '+stored.id);return;}
     if(!stored){
-      stored={id:f.elements.submission_id.value,issued:f.elements.issued_at.value,
-              proof:f.elements.proof.value,digest};
-      localStorage.setItem(key,JSON.stringify(stored));
+      const candidate={id:f.elements.submission_id.value,issued:f.elements.issued_at.value,
+                       proof:f.elements.proof.value,digest,fields:snapshotFields()};
+      localStorage.setItem(key,JSON.stringify(candidate));
+      stored=candidate;
     }
     r.textContent='Zapisywanie…';
     const x=await fetch(f.action,{method:'POST',body:new URLSearchParams(new FormData(f))});
@@ -80,7 +103,7 @@ f.addEventListener('submit',async e=>{
     }
   }catch{
     if(stored){r.textContent='Brak potwierdzenia zapisu. Ponów ten sam formularz. Identyfikator: '+stored.id;}
-    else{stop('Nie można bezpiecznie zachować identyfikatora. Skontaktuj się z MSW innym kanałem.');}
+    else{stop('Nie można bezpiecznie zachować formularza do ponowienia. Skontaktuj się z MSW innym kanałem.');}
     window.turnstile?.reset();
   }finally{inFlight=false;if(!locked)button.disabled=false;}
 });
@@ -222,6 +245,7 @@ class PublicLeadForm:
         return ("<!doctype html><html lang='pl'><meta charset='utf-8'>"
                 "<meta name='viewport' content='width=device-width,initial-scale=1'>"
                 "<title>Zgłoszenie serwisowe MSW</title><h1>Zgłoszenie serwisowe</h1>"
+                "<p id='retry-storage'>Do czasu potwierdzenia zapisu w Bazie MSW wpisane dane są przechowywane wyłącznie w tej przeglądarce, maksymalnie przez 2 godziny. Po potwierdzeniu są automatycznie usuwane.</p>"
                 "<form id='lead' method='post' action='/v1/public-leads'>"
                 f"<input type='hidden' name='submission_id' value='{ident}'>"
                 f"<input type='hidden' name='issued_at' value='{now}'>"
