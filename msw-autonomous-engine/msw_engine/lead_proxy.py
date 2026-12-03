@@ -115,6 +115,12 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                   combo_sender_confirmed: bool = False,
                   combo_cron_confirmed: bool = False,
                   privacy_disclosure_verified: bool = False):
+    # The externally callable signed intake must obey the same readiness result
+    # advertised by /health. A configured key alone never enables customer traffic.
+    combo_intake_ready = (combo_secret_overlay_configured
+                          and combo_sender_confirmed
+                          and combo_cron_confirmed)
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             return  # Do not log paths or headers containing customer data.
@@ -126,9 +132,6 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                 public_form_enabled = public_form is not None
                 public_form_live = public_form_enabled and not public_form.test_only
                 public_intake_ready = public_form_live and privacy_verified
-                combo_intake_ready = (combo_secret_overlay_configured
-                                      and combo_sender_confirmed
-                                      and combo_cron_confirmed)
                 uptime = round(time.monotonic() - PROCESS_BOOT_MONOTONIC, 2)
                 return self.reply(200, {"state": "ready",
                                         "customer_traffic_enabled": public_intake_ready
@@ -186,6 +189,8 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                 except (OSError, ValueError):
                     return self.reply(503, {"error": "preflight_unavailable"})
             if self.path != "/v1/leads":
+                return self.reply(404, {"error": "not_found"})
+            if not combo_intake_ready:
                 return self.reply(404, {"error": "not_found"})
             try:
                 length = int(self.headers.get("Content-Length", "0"))
