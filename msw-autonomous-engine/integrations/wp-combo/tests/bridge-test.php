@@ -77,17 +77,26 @@ function wp_safe_remote_post($url, $options) {
     }
     if ($url === 'https://msw-lead-pilot.onrender.com/v1/combo-cron-heartbeat') {
         $event = json_decode($options['body'], true);
-        check(is_array($event) && array_keys($event) === ['schema','source','nonce'], 'heartbeat exposed extra fields');
+        check(is_array($event)
+            && array_keys($event) === ['schema','source','nonce','preflight_nonce'],
+            'heartbeat sequence fields changed');
         check($event['schema'] === 'msw.combo-cron-heartbeat.v1', 'bad heartbeat schema');
         check($event['source'] === 'mobilny-serwis-warszawa.pl', 'bad heartbeat source');
         check(is_string($event['nonce']) && preg_match('/\\A[a-f0-9]{32}\\z/D', $event['nonce']) === 1,
             'bad heartbeat nonce');
+        check(is_string($event['preflight_nonce'])
+            && preg_match('/\\A[a-f0-9]{32}\\z/D', $event['preflight_nonce']) === 1,
+            'bad heartbeat preflight nonce');
+        $last_preflight = json_decode((string)end($GLOBALS['preflights']), true);
+        check(($last_preflight['nonce'] ?? '') === $event['preflight_nonce'],
+            'heartbeat not bound to immediately preceding preflight');
         $GLOBALS['heartbeats'][] = $options['body'];
         $status = $GLOBALS['heartbeat_responses']
             ? array_shift($GLOBALS['heartbeat_responses']) : 200;
         return ['code'=>$status, 'body'=>$status === 200 ? json_encode([
             'schema'=>'msw.combo-cron-heartbeat-receipt.v1',
             'source'=>$event['source'], 'nonce'=>$event['nonce'],
+            'preflight_nonce'=>$event['preflight_nonce'],
             'body_sha256'=>hash('sha256', $options['body']),
             'signature_verified'=>true
         ]) : '{}'];
