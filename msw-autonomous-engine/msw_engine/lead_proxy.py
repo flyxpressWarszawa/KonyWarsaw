@@ -82,17 +82,23 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
             if self.path == "/health":
                 privacy_verified = (public_form.privacy_disclosure_ready(refresh=False)
                                     if public_form is not None else privacy_disclosure_verified)
+                public_form_enabled = public_form is not None
+                public_form_live = public_form_enabled and not public_form.test_only
+                public_intake_ready = public_form_live and privacy_verified
+                uptime = round(time.monotonic() - PROCESS_BOOT_MONOTONIC, 2)
                 return self.reply(200, {"state": "ready",
-                                        "public_form_enabled": public_form is not None,
-                                        "public_form_live": public_form is not None
-                                            and not public_form.test_only,
+                                        "customer_traffic_enabled": public_intake_ready
+                                            or combo_secret_overlay_configured,
+                                        "public_intake_ready": public_intake_ready,
+                                        "public_form_enabled": public_form_enabled,
+                                        "public_form_live": public_form_live,
                                         "combo_secret_overlay_configured":
                                             combo_secret_overlay_configured,
                                         "privacy_disclosure_verified":
                                             privacy_verified,
+                                        "cold_start_window": uptime < 30,
                                         "process_boot_id": PROCESS_BOOT_ID,
-                                        "process_uptime_seconds": round(
-                                            time.monotonic() - PROCESS_BOOT_MONOTONIC, 2)})
+                                        "process_uptime_seconds": uptime})
             if self.path == "/zgloszenie" and public_form is not None:
                 try:
                     return self.reply_html(200, public_form.page())
