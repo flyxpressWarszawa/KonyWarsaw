@@ -12,6 +12,8 @@ from msw_engine.lead_delivery import DeliveryConflict, DeliveryUnavailable
 from msw_engine.lead_proxy import ComboCronHeartbeat, LeadProxy, create_server, load_source_secrets
 from test_lead_intake import SECRET, event, signed
 
+SATELLITE_SECRET = "satellite-secret-with-more-than-32-characters"
+
 
 class ProxyTest(unittest.TestCase):
     def test_cron_heartbeat_expires_fail_closed(self):
@@ -55,7 +57,10 @@ class ProxyTest(unittest.TestCase):
             if isinstance(self.result, Exception):
                 raise self.result
             return self.result
-        self.proxy = LeadProxy({"mobilny-serwis-warszawa.pl": SECRET}, send)
+        self.proxy = LeadProxy({
+            "mobilny-serwis-warszawa.pl": SECRET,
+            "wideodom.eu": SATELLITE_SECRET,
+        }, send)
         self.raw, self.stamp, self.signature = signed(event(), timestamp=int(time.time()))
 
     def receipt(self):
@@ -66,6 +71,18 @@ class ProxyTest(unittest.TestCase):
     def test_bad_signature_never_reaches_baza(self):
         with self.assertRaisesRegex(ValueError, "unauthorized"):
             self.proxy.accept(self.raw, self.stamp, "v1=" + "0" * 64)
+        self.assertEqual(self.calls, [])
+
+    def test_attested_source_mismatch_never_reaches_baza(self):
+        raw, stamp, signature = signed(
+            event("wideodom.eu"), secret=SATELLITE_SECRET,
+            timestamp=int(time.time()))
+        with self.assertRaises(ValueError) as raised:
+            self.proxy.accept(
+                raw, stamp, signature,
+                expected_source="mobilny-serwis-warszawa.pl")
+        self.assertEqual(raised.exception.status, 403)
+        self.assertEqual(str(raised.exception), "source_not_attested")
         self.assertEqual(self.calls, [])
 
     def test_timeout_unverified_and_conflict_do_not_acknowledge(self):
@@ -248,6 +265,21 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(health["combo_cron_max_age_seconds"], 5400)
         self.assertTrue(health["combo_intake_ready"])
         self.assertEqual(health["combo_blockers"], [])
+        self.assertEqual(self.calls, [])
+
+        satellite_raw, satellite_stamp, satellite_signature = signed(
+            event("wideodom.eu"), secret=SATELLITE_SECRET,
+            timestamp=int(time.time()))
+        satellite_request = Request(
+            base_url + "/v1/leads", satellite_raw,
+            {"X-MSW-Timestamp": satellite_stamp,
+             "X-MSW-Signature": satellite_signature,
+             "Content-Type": "application/json"}, method="POST")
+        with self.assertRaises(HTTPError) as unattested:
+            urlopen(satellite_request, timeout=3)
+        self.assertEqual(unattested.exception.code, 403)
+        self.assertEqual(json.load(unattested.exception)["error"],
+                         "source_not_attested")
         self.assertEqual(self.calls, [])
 
         with self.assertRaises(HTTPError) as replayed:
