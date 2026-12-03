@@ -320,7 +320,7 @@ function page(id,answer,now=initial+1){
         self.assertFalse(health["combo_intake_ready"])
         self.assertFalse(health["public_intake_ready"])
 
-    def test_combo_readiness_requires_secret_sender_and_cron(self):
+    def test_combo_static_flags_do_not_replace_fresh_cron_proof(self):
         server = create_server(self.proxy, 0, host="127.0.0.1",
                                combo_secret_overlay_configured=True,
                                combo_sender_confirmed=True,
@@ -334,9 +334,11 @@ function page(id,answer,now=initial+1){
             health = json.load(response)
         self.assertTrue(health["combo_secret_overlay_configured"])
         self.assertTrue(health["combo_sender_confirmed"])
-        self.assertTrue(health["combo_cron_confirmed"])
-        self.assertTrue(health["combo_intake_ready"])
-        self.assertTrue(health["customer_traffic_enabled"])
+        self.assertTrue(health["combo_cron_configured"])
+        self.assertFalse(health["combo_cron_fresh"])
+        self.assertFalse(health["combo_cron_confirmed"])
+        self.assertFalse(health["combo_intake_ready"])
+        self.assertFalse(health["customer_traffic_enabled"])
 
     def test_http_route_when_enabled_returns_verified_receipt(self):
         self.enable_live()
