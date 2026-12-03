@@ -35,14 +35,26 @@ class ComboCronHeartbeat:
         self._last_verified = None
         self._lock = threading.Lock()
 
-    def record(self):
+    def record(self, source: str):
         with self._lock:
             self._last_verified = self.clock()
+            self._last_source = source
 
-    def fresh(self) -> bool:
+    def snapshot(self) -> dict:
         with self._lock:
             last_verified = self._last_verified
-        return last_verified is not None and 0 <= self.clock() - last_verified <= self.max_age_seconds
+            last_source = getattr(self, "_last_source", None)
+        if last_verified is None:
+            return {"fresh": False, "age_seconds": None,
+                    "max_age_seconds": self.max_age_seconds, "source": None}
+        age = self.clock() - last_verified
+        return {"fresh": 0 <= age <= self.max_age_seconds,
+                "age_seconds": round(max(0.0, age), 2),
+                "max_age_seconds": self.max_age_seconds,
+                "source": last_source}
+
+    def fresh(self) -> bool:
+        return self.snapshot()["fresh"]
 
 
 def load_source_secrets(environ) -> dict[str, str]:
@@ -181,7 +193,8 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                 public_form_enabled = public_form is not None
                 public_form_live = public_form_enabled and not public_form.test_only
                 public_intake_ready = public_form_live and privacy_verified
-                combo_cron_fresh = combo_cron_confirmed and cron_heartbeat.fresh()
+                cron_proof = cron_heartbeat.snapshot()
+                combo_cron_fresh = combo_cron_confirmed and cron_proof["fresh"]
                 combo_intake_ready = combo_runtime_ready()
                 uptime = round(time.monotonic() - PROCESS_BOOT_MONOTONIC, 2)
                 return self.reply(200, {"state": "ready",
@@ -201,6 +214,12 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                                         "combo_cron_fresh": combo_cron_fresh,
                                         "combo_cron_confirmed":
                                             combo_cron_fresh,
+                                        "combo_cron_last_verified_source":
+                                            cron_proof["source"],
+                                        "combo_cron_age_seconds":
+                                            cron_proof["age_seconds"],
+                                        "combo_cron_max_age_seconds":
+                                            cron_proof["max_age_seconds"],
                                         "combo_intake_ready": combo_intake_ready,
                                         "privacy_disclosure_verified":
                                             privacy_verified,
@@ -239,7 +258,7 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                     result = proxy.cron_heartbeat(self.rfile.read(length),
                                                   self.headers.get("X-MSW-Timestamp", ""),
                                                   self.headers.get("X-MSW-Signature", ""))
-                    cron_heartbeat.record()
+                    cron_heartbeat.record(result["source"])
                     return self.reply(200, result)
                 except IntakeError as exc:
                     return self.reply(exc.status, {"error": str(exc)})
