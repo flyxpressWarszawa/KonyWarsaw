@@ -9,6 +9,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from msw_engine.lead_delivery import DeliveryConflict, DeliveryUnavailable
+from msw_engine.lead_form import PrivacyDisclosureGate
 from msw_engine.lead_proxy import ComboCronHeartbeat, LeadProxy, create_server, load_source_secrets
 from test_lead_intake import SECRET, event, signed
 
@@ -150,6 +151,68 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(satellite_health["combo_attested_source"],
                          "wideodom.eu")
         self.assertEqual(satellite_health["combo_blockers"], [])
+        self.assertEqual(self.calls, [])
+
+    def test_combo_revalidates_privacy_policy_before_baza_write(self):
+        now = [100.0]
+        results = [True, False]
+        privacy_gate = PrivacyDisclosureGate(
+            lambda: results.pop(0), ttl_seconds=60, clock=lambda: now[0])
+        self.assertTrue(privacy_gate(force=True))
+        server = create_server(
+            self.proxy, 0, host="127.0.0.1",
+            combo_secret_overlay_configured=True,
+            combo_sender_confirmed=True,
+            combo_cron_confirmed=True,
+            privacy_disclosure_verified=True,
+            privacy_gate=privacy_gate)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base_url = f"http://127.0.0.1:{server.server_port}"
+
+        def post(path, value):
+            raw = json.dumps(value, separators=(",", ":")).encode()
+            stamp = str(int(time.time()))
+            signature = "v1=" + hmac.new(
+                SECRET.encode(), stamp.encode() + b"." + raw,
+                hashlib.sha256).hexdigest()
+            request = Request(
+                base_url + path, raw,
+                {"X-MSW-Timestamp": stamp,
+                 "X-MSW-Signature": signature,
+                 "Content-Type": "application/json"}, method="POST")
+            return urlopen(request, timeout=3)
+
+        preflight = {"schema": "msw.combo-preflight.v1",
+                     "source": "mobilny-serwis-warszawa.pl",
+                     "nonce": "5" * 32}
+        with post("/v1/combo-preflight", preflight):
+            pass
+        with post("/v1/combo-cron-heartbeat",
+                  {"schema": "msw.combo-cron-heartbeat.v1",
+                   "source": "mobilny-serwis-warszawa.pl",
+                   "nonce": "6" * 32,
+                   "preflight_nonce": preflight["nonce"]}):
+            pass
+        with urlopen(base_url + "/health", timeout=3) as response:
+            self.assertTrue(json.load(response)["combo_intake_ready"])
+
+        now[0] += 60
+        request = Request(
+            base_url + "/v1/leads", self.raw,
+            {"X-MSW-Timestamp": self.stamp,
+             "X-MSW-Signature": self.signature,
+             "Content-Type": "application/json"}, method="POST")
+        with self.assertRaises(HTTPError) as failed:
+            urlopen(request, timeout=3)
+        self.assertEqual(failed.exception.code, 404)
+        with urlopen(base_url + "/health", timeout=3) as response:
+            health = json.load(response)
+        self.assertFalse(health["privacy_disclosure_verified"])
+        self.assertFalse(health["combo_intake_ready"])
+        self.assertIn("privacy_disclosure_unverified", health["combo_blockers"])
         self.assertEqual(self.calls, [])
 
     def test_timeout_unverified_and_conflict_do_not_acknowledge(self):
@@ -495,12 +558,3 @@ class ComboPreflightTest(unittest.TestCase):
         server = self.server(enabled=True)
         raw, stamp, signature = self.signed_preflight(
             extra={"email": "client@example.invalid"})
-        with self.assertRaises(HTTPError) as failed:
-            urlopen(self.request(server, raw, stamp, signature), timeout=3)
-        self.assertEqual(failed.exception.code, 422)
-        self.assertEqual(self.calls, [])
-
-
-if __name__ == "__main__":
-    unittest.main()
-

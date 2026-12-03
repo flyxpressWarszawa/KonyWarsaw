@@ -232,17 +232,21 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                   combo_secret_overlay_configured: bool = False,
                   combo_sender_confirmed: bool = False,
                   combo_cron_confirmed: bool = False,
-                  privacy_disclosure_verified: bool = False):
+                  privacy_disclosure_verified: bool = False,
+                  privacy_gate=None):
     # Static flags are not runtime proof. A process restart clears both proofs
     # and closes intake until the managed sender and existing host cron return.
     sender_preflight = ComboSenderPreflight()
     cron_heartbeat = ComboCronHeartbeat()
 
-    def privacy_ready() -> bool:
-        return (public_form.privacy_disclosure_ready(refresh=False)
-                if public_form is not None else bool(privacy_disclosure_verified))
+    def privacy_ready(*, refresh: bool = False) -> bool:
+        if public_form is not None:
+            return public_form.privacy_disclosure_ready(refresh=refresh)
+        if privacy_gate is not None:
+            return privacy_gate() if refresh else privacy_gate.cached()
+        return bool(privacy_disclosure_verified)
 
-    def combo_runtime_blockers() -> list[str]:
+    def combo_runtime_blockers(*, refresh_privacy: bool = False) -> list[str]:
         sender_proof = sender_preflight.snapshot()
         cron_proof = cron_heartbeat.snapshot()
         blockers = []
@@ -260,7 +264,7 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                 and sender_proof["fresh"] and cron_proof["fresh"]
                 and sender_proof["source"] != cron_proof["source"]):
             blockers.append("proof_source_mismatch")
-        if not privacy_ready():
+        if not privacy_ready(refresh=refresh_privacy):
             blockers.append("privacy_disclosure_unverified")
         return blockers
 
@@ -273,7 +277,8 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
         return sender_proof["source"]
 
     def combo_runtime_ready() -> bool:
-        return not combo_runtime_blockers() and combo_attested_source() is not None
+        return (not combo_runtime_blockers(refresh_privacy=True)
+                and combo_attested_source() is not None)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -462,6 +467,7 @@ if __name__ == "__main__":
                   combo_secret_overlay_configured="MSW_COMBO_LEAD_SECRET" in os.environ,
                   combo_sender_confirmed=os.environ.get("MSW_COMBO_SENDER_CONFIRMED") == "1",
                   combo_cron_confirmed=os.environ.get("MSW_COMBO_CRON_CONFIRMED") == "1",
-                  privacy_disclosure_verified=privacy_disclosure_verified).serve_forever()
+                  privacy_disclosure_verified=privacy_disclosure_verified,
+                  privacy_gate=privacy_gate).serve_forever()
 
 
