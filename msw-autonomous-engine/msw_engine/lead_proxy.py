@@ -27,18 +27,33 @@ class ComboCronHeartbeat:
     """Process-local proof that the existing external cron reached this deploy recently."""
 
     def __init__(self, *, max_age_seconds: int = COMBO_CRON_HEARTBEAT_MAX_AGE_SECONDS,
-                 clock=time.monotonic):
+                 replay_window_seconds: int = 300, clock=time.monotonic):
         if not isinstance(max_age_seconds, int) or max_age_seconds < 60:
             raise ValueError("heartbeat_max_age_invalid")
+        if not isinstance(replay_window_seconds, int) or replay_window_seconds < 1:
+            raise ValueError("heartbeat_replay_window_invalid")
         self.max_age_seconds = max_age_seconds
+        self.replay_window_seconds = replay_window_seconds
         self.clock = clock
         self._last_verified = None
+        self._seen_nonces = {}
         self._lock = threading.Lock()
 
-    def record(self, source: str):
+    def record(self, source: str, nonce: str) -> bool:
+        """Record one authenticated heartbeat; exact nonce replays never refresh it."""
         with self._lock:
-            self._last_verified = self.clock()
+            now = self.clock()
+            cutoff = now - self.replay_window_seconds
+            self._seen_nonces = {
+                value: seen_at for value, seen_at in self._seen_nonces.items()
+                if seen_at >= cutoff
+            }
+            if nonce in self._seen_nonces:
+                return False
+            self._seen_nonces[nonce] = now
+            self._last_verified = now
             self._last_source = source
+            return True
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -258,7 +273,8 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                     result = proxy.cron_heartbeat(self.rfile.read(length),
                                                   self.headers.get("X-MSW-Timestamp", ""),
                                                   self.headers.get("X-MSW-Signature", ""))
-                    cron_heartbeat.record(result["source"])
+                    if not cron_heartbeat.record(result["source"], result["nonce"]):
+                        raise IntakeError("heartbeat_replay", 409)
                     return self.reply(200, result)
                 except IntakeError as exc:
                     return self.reply(exc.status, {"error": str(exc)})
