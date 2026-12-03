@@ -313,17 +313,22 @@ class ComboPreflightTest(unittest.TestCase):
 
     def setUp(self):
         self.calls = []
-        self.proxy = LeadProxy({self.SOURCE: SECRET}, self.calls.append)
+        self.proxy = LeadProxy({
+            self.SOURCE: SECRET,
+            "wideodom.eu": SATELLITE_SECRET,
+        }, self.calls.append)
 
-    def signed_preflight(self, *, timestamp=None, extra=None):
-        value = {"schema": "msw.combo-preflight.v1", "source": self.SOURCE,
+    def signed_preflight(self, *, timestamp=None, extra=None, source=None, secret=None):
+        source = self.SOURCE if source is None else source
+        secret = SECRET if secret is None else secret
+        value = {"schema": "msw.combo-preflight.v1", "source": source,
                  "nonce": "a" * 32}
         if extra:
             value.update(extra)
         raw = json.dumps(value, separators=(",", ":")).encode()
         stamp = str(int(time.time()) if timestamp is None else timestamp)
         signature = "v1=" + hmac.new(
-            SECRET.encode(), stamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
+            secret.encode(), stamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
         return raw, stamp, signature
 
     def server(self, *, enabled):
@@ -360,6 +365,27 @@ class ComboPreflightTest(unittest.TestCase):
         self.assertEqual(receipt["body_sha256"], hashlib.sha256(raw).hexdigest())
         self.assertEqual(self.calls, [])
         self.assertNotIn(SECRET, json.dumps(receipt))
+
+    def test_configured_satellite_proves_preflight_and_heartbeat_without_baza_write(self):
+        source = "wideodom.eu"
+        raw, stamp, signature = self.signed_preflight(
+            source=source, secret=SATELLITE_SECRET)
+        preflight = self.proxy.preflight(raw, stamp, signature)
+        self.assertEqual(preflight["source"], source)
+        self.assertTrue(preflight["signature_verified"])
+
+        value = {"schema": "msw.combo-cron-heartbeat.v1", "source": source,
+                 "nonce": "b" * 32, "preflight_nonce": "a" * 32}
+        raw = json.dumps(value, separators=(",", ":")).encode()
+        stamp = str(int(time.time()))
+        signature = "v1=" + hmac.new(
+            SATELLITE_SECRET.encode(), stamp.encode() + b"." + raw,
+            hashlib.sha256).hexdigest()
+        heartbeat = self.proxy.cron_heartbeat(raw, stamp, signature)
+        self.assertEqual(heartbeat["source"], source)
+        self.assertEqual(heartbeat["preflight_nonce"], "a" * 32)
+        self.assertTrue(heartbeat["signature_verified"])
+        self.assertEqual(self.calls, [])
 
     def test_heartbeat_is_hidden_without_confirmed_external_cron(self):
         server = create_server(self.proxy, 0, host="127.0.0.1",
