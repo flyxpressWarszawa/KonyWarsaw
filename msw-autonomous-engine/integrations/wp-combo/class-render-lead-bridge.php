@@ -32,6 +32,17 @@ final class MSWPC_Render_Lead_Bridge {
             && ($url['path'] ?? '') === '/v1/leads' && !isset($url['query']) && !isset($url['fragment'])
             && !isset($url['user']) && !isset($url['pass']) && !isset($url['port']);
     }
+    /**
+     * A signed runtime heartbeat is evidence only when the existing COMBO hook
+     * is executing inside WordPress cron. Direct/manual method calls fail closed.
+     */
+    private static function cron_context_verified(): bool {
+        if (!function_exists('current_filter') || !function_exists('wp_doing_cron')) return false;
+        if (!defined('MSWPC_Core::CRON')) return false;
+        $expected = constant('MSWPC_Core::CRON');
+        return is_string($expected) && $expected !== ''
+            && current_filter() === $expected && wp_doing_cron() === true;
+    }
     private static function key(string $id): string { return self::PREFIX . $id; }
     private static function valid_id(string $id): bool {
         return preg_match('/\A[a-f0-9]{24}\z/D', $id) === 1;
@@ -183,6 +194,7 @@ final class MSWPC_Render_Lead_Bridge {
     /** At most one lead attempt per existing cron tick. Unknown outcome stays pending. */
     public static function tick(): array {
         if (!self::configured()) return ['state'=>'disabled'];
+        if (!self::cron_context_verified()) return ['state'=>'cron_context_unverified'];
         $heartbeat = self::send_cron_heartbeat();
         if (($heartbeat['state'] ?? '') === 'cron_heartbeat_unverified') return $heartbeat;
         // Scan at most 50 records per tick, rotating across the whole local index.
