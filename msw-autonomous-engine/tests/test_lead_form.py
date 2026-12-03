@@ -262,6 +262,7 @@ function page(id,answer,now=initial+1){
         self.assertEqual(health["public_form_live"], False)
         self.assertEqual(health["public_intake_ready"], False)
         self.assertEqual(health["customer_traffic_enabled"], False)
+        self.assertEqual(health["combo_intake_ready"], False)
         self.assertIsInstance(health["cold_start_window"], bool)
         with self.assertRaises(HTTPError) as error:
             urlopen(url, timeout=3)
@@ -277,9 +278,30 @@ function page(id,answer,now=initial+1){
         url = f"http://127.0.0.1:{server.server_port}/health"
         with urlopen(url, timeout=3) as response:
             health = json.load(response)
-        self.assertTrue(health["customer_traffic_enabled"])
+        self.assertFalse(health["customer_traffic_enabled"])
         self.assertTrue(health["combo_secret_overlay_configured"])
+        self.assertFalse(health["combo_sender_confirmed"])
+        self.assertFalse(health["combo_cron_confirmed"])
+        self.assertFalse(health["combo_intake_ready"])
         self.assertFalse(health["public_intake_ready"])
+
+    def test_combo_readiness_requires_secret_sender_and_cron(self):
+        server = create_server(self.proxy, 0, host="127.0.0.1",
+                               combo_secret_overlay_configured=True,
+                               combo_sender_confirmed=True,
+                               combo_cron_confirmed=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}/health"
+        with urlopen(url, timeout=3) as response:
+            health = json.load(response)
+        self.assertTrue(health["combo_secret_overlay_configured"])
+        self.assertTrue(health["combo_sender_confirmed"])
+        self.assertTrue(health["combo_cron_confirmed"])
+        self.assertTrue(health["combo_intake_ready"])
+        self.assertTrue(health["customer_traffic_enabled"])
 
     def test_http_route_when_enabled_returns_verified_receipt(self):
         self.enable_live()
