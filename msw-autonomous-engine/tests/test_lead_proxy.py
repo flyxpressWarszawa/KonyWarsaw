@@ -111,7 +111,9 @@ class ProxyTest(unittest.TestCase):
         self.assertFalse(first["public_form_live"])
         self.assertFalse(first["combo_intake_ready"])
         self.assertEqual(first["combo_blockers"],
-                         ["sender_unconfirmed", "cron_unconfigured"])
+                         ["sender_unconfirmed", "cron_unconfigured",
+                          "privacy_disclosure_unverified"])
+        self.assertFalse(first["privacy_disclosure_verified"])
         self.assertFalse(first["customer_traffic_enabled"])
         self.assertIsNone(first["combo_cron_last_verified_source"])
         self.assertIsNone(first["combo_cron_age_seconds"])
@@ -157,7 +159,8 @@ class ProxyTest(unittest.TestCase):
         server = create_server(self.proxy, 0, host="127.0.0.1",
                                combo_secret_overlay_configured=True,
                                combo_sender_confirmed=True,
-                               combo_cron_confirmed=True)
+                               combo_cron_confirmed=True,
+                               privacy_disclosure_verified=True)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.server_close)
