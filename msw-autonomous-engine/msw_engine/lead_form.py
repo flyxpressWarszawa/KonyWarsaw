@@ -205,7 +205,7 @@ class PublicLeadForm:
         if self.test_only:
             return self.privacy_disclosure_verified is True
         if self.privacy_gate is None:
-            return self.privacy_disclosure_verified is True
+            return False
         return self.privacy_gate() if refresh else self.privacy_gate.cached()
 
     def _require_privacy_disclosure(self):
