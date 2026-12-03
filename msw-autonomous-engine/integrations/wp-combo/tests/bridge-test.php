@@ -5,7 +5,7 @@ define('MSWPC_RENDER_LEAD_START_AT', 100);
 define('MSWPC_RENDER_LEAD_SECRET', str_repeat('s', 40));
 define('MSWPC_RENDER_LEAD_ENDPOINT', 'https://msw-lead-pilot.onrender.com/v1/leads');
 
-function home_url($path) { return 'https://wideodom.eu/'; }
+function home_url($path) { return 'https://mobilny-serwis-warszawa.pl/'; }
 function untrailingslashit($value) { return rtrim($value, '/'); }
 function wp_parse_url($value, $part = -1) { return parse_url($value, $part); }
 function wp_json_encode($value, $flags = 0) { return json_encode($value, $flags | JSON_THROW_ON_ERROR); }
@@ -37,16 +37,35 @@ $id = str_repeat('a', 24);
 $data = ['name'=>'Test', 'email'=>'test@example.invalid', 'phone'=>'', 'message'=>str_repeat('x', 30),
          'city'=>'Warszawa', 'service'=>'inne', 'preferred'=>'email'];
 MSWPC_Leads38::$rows[$id] = ['schema'=>'msw.lead38.v1','id'=>$id,'data'=>$data,
-    'source'=>'https://wideodom.eu','created_at'=>120,'state'=>'satellite_pending'];
+    'source'=>'https://mobilny-serwis-warszawa.pl','created_at'=>120,'state'=>'local_pending'];
 $GLOBALS['responses'] = [503, 503, 200];
 $GLOBALS['sent'] = [];
+$GLOBALS['heartbeat_responses'] = [];
+$GLOBALS['heartbeats'] = [];
 function wp_safe_remote_post($url, $options) {
+    $sig = 'v1=' . hash_hmac('sha256', $options['headers']['X-MSW-Timestamp'] . '.' . $options['body'], MSWPC_RENDER_LEAD_SECRET);
+    check(hash_equals($sig, $options['headers']['X-MSW-Signature']), 'bad request signature');
+    if ($url === 'https://msw-lead-pilot.onrender.com/v1/combo-cron-heartbeat') {
+        $event = json_decode($options['body'], true);
+        check(is_array($event) && array_keys($event) === ['schema','source','nonce'], 'heartbeat exposed extra fields');
+        check($event['schema'] === 'msw.combo-cron-heartbeat.v1', 'bad heartbeat schema');
+        check($event['source'] === 'mobilny-serwis-warszawa.pl', 'bad heartbeat source');
+        check(is_string($event['nonce']) && preg_match('/\\A[a-f0-9]{32}\\z/D', $event['nonce']) === 1,
+            'bad heartbeat nonce');
+        $GLOBALS['heartbeats'][] = $options['body'];
+        $status = $GLOBALS['heartbeat_responses']
+            ? array_shift($GLOBALS['heartbeat_responses']) : 200;
+        return ['code'=>$status, 'body'=>$status === 200 ? json_encode([
+            'schema'=>'msw.combo-cron-heartbeat-receipt.v1',
+            'source'=>$event['source'], 'nonce'=>$event['nonce'],
+            'body_sha256'=>hash('sha256', $options['body']),
+            'signature_verified'=>true
+        ]) : '{}'];
+    }
     check($url === MSWPC_RENDER_LEAD_ENDPOINT, 'unexpected endpoint');
     $GLOBALS['sent'][] = $options['body'];
     $status = array_shift($GLOBALS['responses']);
     $event = json_decode($options['body'], true);
-    $sig = 'v1=' . hash_hmac('sha256', $options['headers']['X-MSW-Timestamp'] . '.' . $options['body'], MSWPC_RENDER_LEAD_SECRET);
-    check(hash_equals($sig, $options['headers']['X-MSW-Signature']), 'bad request signature');
     return ['code'=>$status === 'mismatch' ? 200 : $status, 'body'=>($status === 200 || $status === 'mismatch') ? json_encode([
         'schema'=>'msw.lead-receipt.v1','source'=>$event['source'],'external_id'=>$event['external_id'],
         'body_sha256'=>$status === 'mismatch' ? str_repeat('0', 64) : hash('sha256', $options['body']),
@@ -57,11 +76,18 @@ require dirname(__DIR__) . '/class-render-lead-bridge.php';
 check(MSWPC_Render_Lead_Bridge::enqueue($id), 'enqueue failed');
 $pending = MSWPC_Store::$state['render_lead_v1_' . $id];
 check(($pending['source_created_at'] ?? null) === 120, 'source timestamp evidence missing');
-check(($pending['source_origin'] ?? null) === 'https://wideodom.eu', 'source origin evidence missing');
+check(($pending['source_origin'] ?? null) === 'https://mobilny-serwis-warszawa.pl', 'source origin evidence missing');
 check(($pending['opt_in_start_at'] ?? null) === 100, 'opt-in fence evidence missing');
-check(MSWPC_Render_Lead_Bridge::requires_retention($id, 120, 'https://wideodom.eu'), 'pending must be retained');
-check(MSWPC_Render_Lead_Bridge::requires_retention($id, 121, 'https://wideodom.eu'), 'timestamp mismatch must retain fail-closed');
+check(MSWPC_Render_Lead_Bridge::requires_retention($id, 120, 'https://mobilny-serwis-warszawa.pl'), 'pending must be retained');
+check(MSWPC_Render_Lead_Bridge::requires_retention($id, 121, 'https://mobilny-serwis-warszawa.pl'), 'timestamp mismatch must retain fail-closed');
 check(MSWPC_Render_Lead_Bridge::requires_retention($id, 120, 'https://other.invalid'), 'origin mismatch must retain fail-closed');
+$GLOBALS['heartbeat_responses'] = [503];
+$lead_attempts_before_heartbeat_failure = count($GLOBALS['sent']);
+check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'cron_heartbeat_unverified',
+    'failed heartbeat did not fail closed');
+check(count($GLOBALS['sent']) === $lead_attempts_before_heartbeat_failure,
+    'lead dispatch ran after unverified heartbeat');
+check(count($GLOBALS['heartbeats']) === 1, 'existing tick did not emit exactly one heartbeat');
 MSWPC_Store::$drop_next_key = 'render_lead_v1_' . $id;
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'retry_state_uncertain', 'lost retry state was reported as durable');
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'retry_same_event', '503 must stay pending');
@@ -74,10 +100,10 @@ check(MSWPC_Render_Lead_Bridge::acknowledged($id), 'ack not stored');
 $delivered = MSWPC_Store::$state['render_lead_v1_' . $id];
 check(!isset($delivered['cipher']), 'PII copy survived verified ACK');
 check(($delivered['source_created_at'] ?? null) === 120
-    && ($delivered['source_origin'] ?? null) === 'https://wideodom.eu'
+    && ($delivered['source_origin'] ?? null) === 'https://mobilny-serwis-warszawa.pl'
     && ($delivered['opt_in_start_at'] ?? null) === 100, 'delivery dropped eligibility evidence');
-check(!MSWPC_Render_Lead_Bridge::requires_retention($id, 120, 'https://wideodom.eu'), 'acked row held');
-check(MSWPC_Render_Lead_Bridge::requires_retention($id, 121, 'https://wideodom.eu'), 'mismatched cleanup evidence accepted after ACK');
+check(!MSWPC_Render_Lead_Bridge::requires_retention($id, 120, 'https://mobilny-serwis-warszawa.pl'), 'acked row held');
+check(MSWPC_Render_Lead_Bridge::requires_retention($id, 121, 'https://mobilny-serwis-warszawa.pl'), 'mismatched cleanup evidence accepted after ACK');
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'idle', 'duplicate send after ack');
 $other = str_repeat('b', 24);
 MSWPC_Leads38::$rows[$other] = array_replace(MSWPC_Leads38::$rows[$id], ['id'=>$other]);
@@ -106,4 +132,5 @@ check(count($GLOBALS['sent']) === 0, 'old record sent from fixed recent window')
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'delivered_verified', 'older pending record was stranded');
 check(count($GLOBALS['sent']) === 1, 'unexpected duplicate or newer record sent');
 check(MSWPC_Render_Lead_Bridge::acknowledged($older), 'older record has no verified ACK');
+check(count($GLOBALS['heartbeats']) > 1, 'existing cron ticks stopped emitting runtime proof');
 echo "bridge test PASS\n";
