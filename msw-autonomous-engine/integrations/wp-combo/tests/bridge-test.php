@@ -14,6 +14,14 @@ function wp_remote_retrieve_response_code($value) { return $value['code']; }
 function wp_remote_retrieve_body($value) { return $value['body']; }
 function check($value, $message) { if (!$value) throw new RuntimeException($message); }
 
+final class MSWPC_Core {
+    public const CRON = 'mswpc_existing_cron';
+}
+$GLOBALS['doing_cron'] = false;
+$GLOBALS['current_filter'] = '';
+function wp_doing_cron() { return $GLOBALS['doing_cron']; }
+function current_filter() { return $GLOBALS['current_filter']; }
+
 final class MSWPC_Store {
     public static array $state = [];
     public static ?string $drop_next_key = null;
@@ -119,6 +127,20 @@ check(MSWPC_Render_Lead_Bridge::preflight()['state'] === 'preflight_unverified',
 check(MSWPC_Store::$state === $state_before_preflight, 'failed preflight mutated lead state');
 check(count($GLOBALS['sent']) === $lead_attempts_before_preflight,
     'failed preflight dispatched a lead');
+$state_before_manual_tick = MSWPC_Store::$state;
+$lead_attempts_before_manual_tick = count($GLOBALS['sent']);
+$heartbeats_before_manual_tick = count($GLOBALS['heartbeats']);
+check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'cron_context_unverified',
+    'manual tick was accepted as host cron evidence');
+check(MSWPC_Store::$state === $state_before_manual_tick,
+    'manual tick mutated bridge state');
+check(count($GLOBALS['sent']) === $lead_attempts_before_manual_tick,
+    'manual tick dispatched a lead');
+check(count($GLOBALS['heartbeats']) === $heartbeats_before_manual_tick,
+    'manual tick emitted a signed heartbeat');
+$GLOBALS['doing_cron'] = true;
+$GLOBALS['current_filter'] = MSWPC_Core::CRON;
+
 $GLOBALS['heartbeat_responses'] = [503];
 $lead_attempts_before_heartbeat_failure = count($GLOBALS['sent']);
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'cron_heartbeat_unverified',
