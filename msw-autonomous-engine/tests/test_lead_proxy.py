@@ -186,9 +186,31 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(json.load(preflight_replay.exception)["error"],
                          "preflight_replay")
 
+        unbound_value = {"schema": "msw.combo-cron-heartbeat.v1",
+                         "source": "mobilny-serwis-warszawa.pl",
+                         "nonce": "e" * 32, "preflight_nonce": "f" * 32}
+        unbound_raw = json.dumps(unbound_value, separators=(",", ":")).encode()
+        unbound_stamp = str(int(time.time()))
+        unbound_signature = "v1=" + hmac.new(
+            SECRET.encode(), unbound_stamp.encode() + b"." + unbound_raw,
+            hashlib.sha256).hexdigest()
+        unbound_request = Request(
+            base_url + "/v1/combo-cron-heartbeat", unbound_raw,
+            {"X-MSW-Timestamp": unbound_stamp,
+             "X-MSW-Signature": unbound_signature,
+             "Content-Type": "application/json"}, method="POST")
+        with self.assertRaises(HTTPError) as unbound:
+            urlopen(unbound_request, timeout=3)
+        self.assertEqual(unbound.exception.code, 409)
+        self.assertEqual(json.load(unbound.exception)["error"],
+                         "preflight_sequence_unverified")
+        with urlopen(base_url + "/health", timeout=3) as response:
+            self.assertFalse(json.load(response)["combo_intake_ready"])
+
         heartbeat_value = {"schema": "msw.combo-cron-heartbeat.v1",
                            "source": "mobilny-serwis-warszawa.pl",
-                           "nonce": "d" * 32}
+                           "nonce": "d" * 32,
+                           "preflight_nonce": preflight_value["nonce"]}
         heartbeat_raw = json.dumps(heartbeat_value, separators=(",", ":")).encode()
         heartbeat_stamp = str(int(time.time()))
         heartbeat_signature = "v1=" + hmac.new(
