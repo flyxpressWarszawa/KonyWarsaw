@@ -91,6 +91,7 @@ class PrivacyDisclosureVerifier:
     """Fail closed until the published privacy page proves the required disclosure."""
     MARKER = "msw-lead-privacy-v1"
     REQUIRED = ("render", "cloudflare turnstile")
+    MAX_DOCUMENT_BYTES = 512 * 1024
 
     def __init__(self, url: str):
         from urllib.parse import urlsplit
@@ -102,7 +103,7 @@ class PrivacyDisclosureVerifier:
 
     @classmethod
     def document_is_valid(cls, raw: bytes) -> bool:
-        if not raw or len(raw) > 65536:
+        if not raw or len(raw) > cls.MAX_DOCUMENT_BYTES:
             return False
         try:
             text = raw.decode("utf-8").lower()
@@ -117,7 +118,7 @@ class PrivacyDisclosureVerifier:
             with opener.open(request, timeout=8) as response:
                 if response.status != 200 or response.headers.get_content_type() != "text/html":
                     return False
-                raw = response.read(65537)
+                raw = response.read(self.MAX_DOCUMENT_BYTES + 1)
         except (URLError, OSError, TimeoutError, ValueError):
             return False
         return self.document_is_valid(raw)
