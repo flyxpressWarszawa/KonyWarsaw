@@ -72,7 +72,8 @@ class LeadProxy:
 
 
 def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_form=None,
-                  combo_secret_overlay_configured: bool = False):
+                  combo_secret_overlay_configured: bool = False,
+                  privacy_disclosure_verified: bool = False):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             return  # Do not log paths or headers containing customer data.
@@ -85,6 +86,8 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                                             and not public_form.test_only,
                                         "combo_secret_overlay_configured":
                                             combo_secret_overlay_configured,
+                                        "privacy_disclosure_verified":
+                                            privacy_disclosure_verified,
                                         "process_boot_id": PROCESS_BOOT_ID,
                                         "process_uptime_seconds": round(
                                             time.monotonic() - PROCESS_BOOT_MONOTONIC, 2)})
@@ -147,16 +150,26 @@ if __name__ == "__main__":
                         sites_token=os.environ["MSW_SITES_AUTH_TOKEN"])
     proxy = LeadProxy(secrets, sender)
     public_form = None
+    privacy_disclosure_verified = False
     if os.environ.get("MSW_PUBLIC_FORM_ENABLED") == "1":
-        from .lead_form import PublicLeadForm, TurnstileVerifier
+        from .lead_form import PrivacyDisclosureVerifier, PublicLeadForm, TurnstileVerifier
         source = "mobilny-serwis-warszawa.pl"
+        privacy_url = os.environ["MSW_PRIVACY_URL"]
+        live = os.environ.get("MSW_PUBLIC_FORM_LIVE") == "1"
+        if live:
+            privacy_disclosure_verified = PrivacyDisclosureVerifier(privacy_url)()
+            if not privacy_disclosure_verified:
+                raise ValueError("privacy_disclosure_unverified")
         public_form = PublicLeadForm(proxy, source=source, source_secret=secrets[source],
                                      form_secret=os.environ["MSW_PUBLIC_FORM_SECRET"],
                                      site_key=os.environ["MSW_TURNSTILE_SITE_KEY"],
-                                     privacy_url=os.environ["MSW_PRIVACY_URL"],
+                                     privacy_url=privacy_url,
                                      verify_human=TurnstileVerifier(os.environ["MSW_TURNSTILE_SECRET"],
                                                                     os.environ["MSW_TURNSTILE_HOSTNAME"]),
-                                     test_only=os.environ.get("MSW_PUBLIC_FORM_LIVE") != "1")
+                                     test_only=not live,
+                                     privacy_disclosure_verified=privacy_disclosure_verified)
     create_server(proxy, int(os.environ.get("PORT", "10000")), public_form=public_form,
-                  combo_secret_overlay_configured="MSW_COMBO_LEAD_SECRET" in os.environ).serve_forever()
+                  combo_secret_overlay_configured="MSW_COMBO_LEAD_SECRET" in os.environ,
+                  privacy_disclosure_verified=privacy_disclosure_verified).serve_forever()
+
 

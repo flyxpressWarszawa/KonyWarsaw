@@ -86,6 +86,42 @@ f.addEventListener('submit',async e=>{
 """
 
 
+class PrivacyDisclosureVerifier:
+    """Fail closed until the published privacy page proves the required disclosure."""
+    MARKER = "msw-lead-privacy-v1"
+    REQUIRED = ("render", "cloudflare turnstile")
+
+    def __init__(self, url: str):
+        from urllib.parse import urlsplit
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or parsed.hostname != "mobilny-serwis-warszawa.pl" \
+                or parsed.username or parsed.password or parsed.port or parsed.fragment:
+            raise ValueError("privacy_url_invalid")
+        self.url = url
+
+    @classmethod
+    def document_is_valid(cls, raw: bytes) -> bool:
+        if not raw or len(raw) > 65536:
+            return False
+        try:
+            text = raw.decode("utf-8").lower()
+        except UnicodeDecodeError:
+            return False
+        return cls.MARKER in text and all(value in text for value in cls.REQUIRED)
+
+    def __call__(self) -> bool:
+        request = Request(self.url, headers={"Accept": "text/html"}, method="GET")
+        try:
+            opener = build_opener(_NoRedirect(), HTTPSHandler(context=ssl.create_default_context()))
+            with opener.open(request, timeout=8) as response:
+                if response.status != 200 or response.headers.get_content_type() != "text/html":
+                    return False
+                raw = response.read(65537)
+        except (URLError, OSError, TimeoutError, ValueError):
+            return False
+        return self.document_is_valid(raw)
+
+
 class TurnstileVerifier:
     def __init__(self, secret: str, hostname: str):
         if len(secret) < 20 or not re.fullmatch(r"[a-z0-9.-]+", hostname):
@@ -115,15 +151,19 @@ class PublicLeadForm:
               "service", "city", "message", "consent", "website", "cf-turnstile-response"}
 
     def __init__(self, proxy, *, source: str, source_secret: str, form_secret: str,
-                 site_key: str, privacy_url: str, verify_human, test_only: bool = True):
+                 site_key: str, privacy_url: str, verify_human, test_only: bool = True,
+                 privacy_disclosure_verified: bool = False):
         if source not in proxy.source_secrets or source_secret != proxy.source_secrets[source] \
                 or len(form_secret) < 32 or not site_key \
                 or not privacy_url.startswith("https://"):
             raise ValueError("public_form_not_configured")
+        if not test_only and privacy_disclosure_verified is not True:
+            raise ValueError("privacy_disclosure_unverified")
         self.proxy, self.source, self.source_secret = proxy, source, source_secret
         self.form_secret, self.site_key, self.privacy_url = form_secret, site_key, privacy_url
         self.verify_human = verify_human
         self.test_only = test_only
+        self.privacy_disclosure_verified = privacy_disclosure_verified
 
     def page(self, *, now: int | None = None) -> str:
         now = int(time.time()) if now is None else now
@@ -193,4 +233,5 @@ class PublicLeadForm:
         stamp = str(now)
         signature = "v1=" + hmac.new(self.source_secret.encode(), stamp.encode() + b"." + body, hashlib.sha256).hexdigest()
         return self.proxy.accept(body, stamp, signature, now=now)
+
 

@@ -13,7 +13,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from msw_engine.lead_delivery import DeliveryUnavailable
-from msw_engine.lead_form import PublicLeadForm, TurnstileVerifier, _RETRY_SCRIPT
+from msw_engine.lead_form import PrivacyDisclosureVerifier, PublicLeadForm, TurnstileVerifier, _RETRY_SCRIPT
 from msw_engine.lead_intake import IntakeError
 from msw_engine.lead_proxy import LeadProxy, create_server
 
@@ -53,6 +53,31 @@ class FormTest(unittest.TestCase):
 
     def raw(self, values=None):
         return urlencode(values or self.values).encode()
+
+    def test_live_form_requires_verified_external_disclosure(self):
+        with self.assertRaisesRegex(ValueError, "privacy_disclosure_unverified"):
+            PublicLeadForm(self.proxy, source=SOURCE, source_secret=SECRET,
+                           form_secret=FORM_SECRET, site_key="site-key",
+                           privacy_url="https://mobilny-serwis-warszawa.pl/polityka/",
+                           verify_human=lambda *_: True, test_only=False)
+        live = PublicLeadForm(self.proxy, source=SOURCE, source_secret=SECRET,
+                              form_secret=FORM_SECRET, site_key="site-key",
+                              privacy_url="https://mobilny-serwis-warszawa.pl/polityka/",
+                              verify_human=lambda *_: True, test_only=False,
+                              privacy_disclosure_verified=True)
+        self.assertFalse(live.test_only)
+
+    def test_privacy_document_requires_marker_and_both_processors(self):
+        valid = b"<html>MSW-LEAD-PRIVACY-V1 Render Cloudflare Turnstile</html>"
+        self.assertTrue(PrivacyDisclosureVerifier.document_is_valid(valid))
+        self.assertFalse(PrivacyDisclosureVerifier.document_is_valid(
+            b"<html>Render Cloudflare Turnstile</html>"))
+        self.assertFalse(PrivacyDisclosureVerifier.document_is_valid(
+            b"<html>MSW-LEAD-PRIVACY-V1 Render</html>"))
+        with self.assertRaisesRegex(ValueError, "privacy_url_invalid"):
+            PrivacyDisclosureVerifier("http://mobilny-serwis-warszawa.pl/polityka/")
+        with self.assertRaisesRegex(ValueError, "privacy_url_invalid"):
+            PrivacyDisclosureVerifier("https://foreign.example/polityka/")
 
     def test_processor_disclosure_precedes_consent(self):
         page = self.form.page(now=NOW)
@@ -269,4 +294,5 @@ function page(id,answer,now=initial+1){
 
 if __name__ == "__main__":
     unittest.main()
+
 
