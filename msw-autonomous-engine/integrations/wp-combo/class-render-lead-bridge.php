@@ -99,8 +99,8 @@ final class MSWPC_Render_Lead_Bridge {
     }
 
     /**
-     * Manually prove the managed shared-secret path before enabling COMBO delivery.
-     * This request contains no lead, contact or queue identifier and is never run by tick().
+     * Prove the managed shared-secret path before each existing-cron delivery pass.
+     * This request contains no lead, contact or queue identifier and creates no schedule.
      */
     public static function preflight(): array {
         if (!self::configured()) return ['state'=>'disabled'];
@@ -195,6 +195,9 @@ final class MSWPC_Render_Lead_Bridge {
     public static function tick(): array {
         if (!self::configured()) return ['state'=>'disabled'];
         if (!self::cron_context_verified()) return ['state'=>'cron_context_unverified'];
+        $preflight = self::preflight();
+        if (!in_array(($preflight['state'] ?? ''),
+                ['preflight_verified', 'preflight_not_required'], true)) return $preflight;
         $heartbeat = self::send_cron_heartbeat();
         if (($heartbeat['state'] ?? '') === 'cron_heartbeat_unverified') return $heartbeat;
         // Scan at most 50 records per tick, rotating across the whole local index.
