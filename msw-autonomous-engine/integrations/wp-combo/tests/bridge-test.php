@@ -42,9 +42,31 @@ $GLOBALS['responses'] = [503, 503, 200];
 $GLOBALS['sent'] = [];
 $GLOBALS['heartbeat_responses'] = [];
 $GLOBALS['heartbeats'] = [];
+$GLOBALS['preflight_responses'] = [];
+$GLOBALS['preflights'] = [];
 function wp_safe_remote_post($url, $options) {
     $sig = 'v1=' . hash_hmac('sha256', $options['headers']['X-MSW-Timestamp'] . '.' . $options['body'], MSWPC_RENDER_LEAD_SECRET);
     check(hash_equals($sig, $options['headers']['X-MSW-Signature']), 'bad request signature');
+    if ($url === 'https://msw-lead-pilot.onrender.com/v1/combo-preflight') {
+        $event = json_decode($options['body'], true);
+        check(is_array($event) && array_keys($event) === ['schema','source','nonce'],
+            'preflight exposed lead or queue fields');
+        check($event['schema'] === 'msw.combo-preflight.v1', 'bad preflight schema');
+        check($event['source'] === 'mobilny-serwis-warszawa.pl', 'bad preflight source');
+        check(is_string($event['nonce']) && preg_match('/\\A[a-f0-9]{32}\\z/D', $event['nonce']) === 1,
+            'bad preflight nonce');
+        $GLOBALS['preflights'][] = $options['body'];
+        $status = $GLOBALS['preflight_responses']
+            ? array_shift($GLOBALS['preflight_responses']) : 200;
+        return ['code'=>$status === 'mismatch' ? 200 : $status,
+            'body'=>($status === 200 || $status === 'mismatch') ? json_encode([
+                'schema'=>'msw.combo-preflight-receipt.v1',
+                'source'=>$event['source'], 'nonce'=>$event['nonce'],
+                'body_sha256'=>$status === 'mismatch' ? str_repeat('0', 64)
+                    : hash('sha256', $options['body']),
+                'signature_verified'=>true
+            ]) : '{}'];
+    }
     if ($url === 'https://msw-lead-pilot.onrender.com/v1/combo-cron-heartbeat') {
         $event = json_decode($options['body'], true);
         check(is_array($event) && array_keys($event) === ['schema','source','nonce'], 'heartbeat exposed extra fields');
@@ -81,6 +103,22 @@ check(($pending['opt_in_start_at'] ?? null) === 100, 'opt-in fence evidence miss
 check(MSWPC_Render_Lead_Bridge::requires_retention($id, 120, 'https://mobilny-serwis-warszawa.pl'), 'pending must be retained');
 check(MSWPC_Render_Lead_Bridge::requires_retention($id, 121, 'https://mobilny-serwis-warszawa.pl'), 'timestamp mismatch must retain fail-closed');
 check(MSWPC_Render_Lead_Bridge::requires_retention($id, 120, 'https://other.invalid'), 'origin mismatch must retain fail-closed');
+$state_before_preflight = MSWPC_Store::$state;
+$lead_attempts_before_preflight = count($GLOBALS['sent']);
+check(MSWPC_Render_Lead_Bridge::preflight()['state'] === 'preflight_verified',
+    'matching preflight receipt was not verified');
+check(MSWPC_Store::$state === $state_before_preflight, 'preflight mutated lead state');
+check(count($GLOBALS['sent']) === $lead_attempts_before_preflight,
+    'preflight created an outbound lead attempt');
+check(count($GLOBALS['preflights']) === 1, 'preflight did not emit exactly one bounded request');
+$GLOBALS['preflight_responses'] = ['mismatch', 503];
+check(MSWPC_Render_Lead_Bridge::preflight()['state'] === 'preflight_unverified',
+    'mismatched preflight receipt was accepted');
+check(MSWPC_Render_Lead_Bridge::preflight()['state'] === 'preflight_unverified',
+    'failed preflight did not fail closed');
+check(MSWPC_Store::$state === $state_before_preflight, 'failed preflight mutated lead state');
+check(count($GLOBALS['sent']) === $lead_attempts_before_preflight,
+    'failed preflight dispatched a lead');
 $GLOBALS['heartbeat_responses'] = [503];
 $lead_attempts_before_heartbeat_failure = count($GLOBALS['sent']);
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'cron_heartbeat_unverified',
