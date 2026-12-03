@@ -130,6 +130,7 @@ check(count($GLOBALS['sent']) === $lead_attempts_before_preflight,
 $state_before_manual_tick = MSWPC_Store::$state;
 $lead_attempts_before_manual_tick = count($GLOBALS['sent']);
 $heartbeats_before_manual_tick = count($GLOBALS['heartbeats']);
+$preflights_before_manual_tick = count($GLOBALS['preflights']);
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'cron_context_unverified',
     'manual tick was accepted as host cron evidence');
 check(MSWPC_Store::$state === $state_before_manual_tick,
@@ -138,8 +139,20 @@ check(count($GLOBALS['sent']) === $lead_attempts_before_manual_tick,
     'manual tick dispatched a lead');
 check(count($GLOBALS['heartbeats']) === $heartbeats_before_manual_tick,
     'manual tick emitted a signed heartbeat');
+check(count($GLOBALS['preflights']) === $preflights_before_manual_tick,
+    'manual tick emitted a signed preflight');
 $GLOBALS['doing_cron'] = true;
 $GLOBALS['current_filter'] = MSWPC_Core::CRON;
+
+$GLOBALS['preflight_responses'] = [503];
+$lead_attempts_before_preflight_failure = count($GLOBALS['sent']);
+$heartbeats_before_preflight_failure = count($GLOBALS['heartbeats']);
+check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'preflight_unverified',
+    'failed runtime preflight did not fail closed');
+check(count($GLOBALS['sent']) === $lead_attempts_before_preflight_failure,
+    'lead dispatch ran after unverified runtime preflight');
+check(count($GLOBALS['heartbeats']) === $heartbeats_before_preflight_failure,
+    'heartbeat ran after unverified runtime preflight');
 
 $GLOBALS['heartbeat_responses'] = [503];
 $lead_attempts_before_heartbeat_failure = count($GLOBALS['sent']);
@@ -192,5 +205,6 @@ check(count($GLOBALS['sent']) === 0, 'old record sent from fixed recent window')
 check(MSWPC_Render_Lead_Bridge::tick()['state'] === 'delivered_verified', 'older pending record was stranded');
 check(count($GLOBALS['sent']) === 1, 'unexpected duplicate or newer record sent');
 check(MSWPC_Render_Lead_Bridge::acknowledged($older), 'older record has no verified ACK');
+check(count($GLOBALS['preflights']) > 1, 'existing cron ticks stopped verifying the managed sender');
 check(count($GLOBALS['heartbeats']) > 1, 'existing cron ticks stopped emitting runtime proof');
 echo "bridge test PASS\n";
