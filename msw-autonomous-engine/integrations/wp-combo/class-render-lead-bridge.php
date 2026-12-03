@@ -11,6 +11,7 @@ final class MSWPC_Render_Lead_Bridge {
     private const PREFIX = 'render_lead_v1_';
     private const CURSOR_KEY = 'render_lead_v1_scan_cursor';
     private const SOURCES = ['mobilny-serwis-warszawa.pl', 'wideodom.eu'];
+    private const CENTRAL_SOURCE = 'mobilny-serwis-warszawa.pl';
 
     private static function enabled(): bool {
         return defined('MSWPC_RENDER_LEAD_ENABLED') && MSWPC_RENDER_LEAD_ENABLED === true;
@@ -86,9 +87,57 @@ final class MSWPC_Render_Lead_Bridge {
         return is_string($raw) && hash_equals($state['sha256'], hash('sha256', $raw)) ? $raw : false;
     }
 
-    /** At most one outbound attempt per existing cron tick. Unknown outcome stays pending. */
+    /**
+     * Prove that the already-authorized central host cron reached this deploy.
+     * The heartbeat contains no lead, contact or queue identifier and creates no schedule.
+     */
+    private static function send_cron_heartbeat(): array {
+        if (self::source() !== self::CENTRAL_SOURCE) return ['state'=>'cron_heartbeat_not_required'];
+        $parts = wp_parse_url(MSWPC_RENDER_LEAD_ENDPOINT);
+        if (!is_array($parts) || !is_string($parts['host'] ?? null)) {
+            return ['state'=>'cron_heartbeat_unverified'];
+        }
+        try {
+            $nonce = bin2hex(random_bytes(16));
+            $raw = wp_json_encode([
+                'schema'=>'msw.combo-cron-heartbeat.v1',
+                'source'=>self::CENTRAL_SOURCE,
+                'nonce'=>$nonce
+            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        } catch (Throwable $e) {
+            return ['state'=>'cron_heartbeat_unverified'];
+        }
+        if (!is_string($raw) || strlen($raw) < 1 || strlen($raw) > 512) {
+            return ['state'=>'cron_heartbeat_unverified'];
+        }
+        $timestamp = (string)time();
+        $signature = 'v1=' . hash_hmac('sha256', $timestamp . '.' . $raw, MSWPC_RENDER_LEAD_SECRET);
+        $endpoint = 'https://' . $parts['host'] . '/v1/combo-cron-heartbeat';
+        $res = wp_safe_remote_post($endpoint, [
+            'timeout'=>12, 'redirection'=>0, 'sslverify'=>true,
+            'reject_unsafe_urls'=>true, 'limit_response_size'=>2048,
+            'headers'=>['Content-Type'=>'application/json','X-MSW-Timestamp'=>$timestamp,
+                'X-MSW-Signature'=>$signature], 'body'=>$raw
+        ]);
+        if (is_wp_error($res) || (int)wp_remote_retrieve_response_code($res) !== 200) {
+            return ['state'=>'cron_heartbeat_unverified'];
+        }
+        $receipt = json_decode((string)wp_remote_retrieve_body($res), true);
+        $verified = is_array($receipt)
+            && ($receipt['schema'] ?? '') === 'msw.combo-cron-heartbeat-receipt.v1'
+            && ($receipt['source'] ?? '') === self::CENTRAL_SOURCE
+            && ($receipt['nonce'] ?? '') === $nonce
+            && ($receipt['signature_verified'] ?? false) === true
+            && is_string($receipt['body_sha256'] ?? null)
+            && hash_equals(hash('sha256', $raw), $receipt['body_sha256']);
+        return ['state'=>$verified ? 'cron_heartbeat_verified' : 'cron_heartbeat_unverified'];
+    }
+
+    /** At most one lead attempt per existing cron tick. Unknown outcome stays pending. */
     public static function tick(): array {
         if (!self::configured()) return ['state'=>'disabled'];
+        $heartbeat = self::send_cron_heartbeat();
+        if (($heartbeat['state'] ?? '') === 'cron_heartbeat_unverified') return $heartbeat;
         // Scan at most 50 records per tick, rotating across the whole local index.
         // A fixed last-50 window can permanently strand an older pending lead.
         $ids = array_keys(MSWPC_Leads38::index());
