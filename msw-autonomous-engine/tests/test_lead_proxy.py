@@ -19,10 +19,18 @@ class ProxyTest(unittest.TestCase):
         heartbeat = ComboCronHeartbeat(max_age_seconds=90, clock=lambda: now[0])
         self.assertEqual(heartbeat.snapshot(), {
             "fresh": False, "age_seconds": None, "max_age_seconds": 90, "source": None})
-        heartbeat.record("mobilny-serwis-warszawa.pl")
+        self.assertTrue(heartbeat.record(
+            "mobilny-serwis-warszawa.pl", "a" * 32))
         self.assertEqual(heartbeat.snapshot(), {
             "fresh": True, "age_seconds": 0.0, "max_age_seconds": 90,
             "source": "mobilny-serwis-warszawa.pl"})
+        now[0] += 10
+        self.assertFalse(heartbeat.record(
+            "mobilny-serwis-warszawa.pl", "a" * 32))
+        self.assertEqual(heartbeat.snapshot()["age_seconds"], 10.0)
+        self.assertTrue(heartbeat.record(
+            "mobilny-serwis-warszawa.pl", "b" * 32))
+        self.assertEqual(heartbeat.snapshot()["age_seconds"], 0.0)
         now[0] += 91
         self.assertEqual(heartbeat.snapshot(), {
             "fresh": False, "age_seconds": 91.0, "max_age_seconds": 90,
@@ -176,6 +184,15 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(health["combo_cron_max_age_seconds"], 5400)
         self.assertTrue(health["combo_intake_ready"])
         self.assertEqual(self.calls, [])
+
+        with self.assertRaises(HTTPError) as replayed:
+            urlopen(heartbeat_request, timeout=3)
+        self.assertEqual(replayed.exception.code, 409)
+        self.assertEqual(json.load(replayed.exception)["error"], "heartbeat_replay")
+        with urlopen(base_url + "/health", timeout=3) as response:
+            health_after_replay = json.load(response)
+        self.assertTrue(health_after_replay["combo_cron_fresh"])
+        self.assertTrue(health_after_replay["combo_intake_ready"])
 
         url = base_url + "/v1/leads"
         def request():
