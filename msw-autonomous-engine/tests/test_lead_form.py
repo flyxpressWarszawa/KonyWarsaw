@@ -178,19 +178,22 @@ class FormTest(unittest.TestCase):
         self.assertIn("Cloudflare Turnstile (ochrona przed spamem)", page)
         self.assertIn("prywatnej Bazy MSW", page)
         self.assertIn("rel='noopener noreferrer'", page)
+        self.assertIn("maksymalnie przez 2 godziny", page)
+        self.assertIn("wyłącznie w tej przeglądarce", page)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for browser retry simulation")
-    def test_browser_close_reuses_identity_without_storing_contact_details(self):
+    def test_browser_close_restores_exact_pending_form_and_clears_after_readback(self):
         harness = r"""
 const vm=require('node:vm'),assert=require('node:assert/strict');
 const {webcrypto}=require('node:crypto'),script=require('node:fs').readFileSync(0,'utf8');
 const saved=new Map(),initial=1796220000;
 const base={name:'Klient testowy',email:'probe@example.invalid',phone:'',
   service:'Serwis bramy',city:'Warszawa',message:'Techniczny opis testowego zgłoszenia.',
-  consent:'yes',website:'','cf-turnstile-response':'challenge-token'};
-function page(id,answer,now=initial+1){
-  const elements=Object.fromEntries(Object.entries({...base,submission_id:id,
-    issued_at:String(initial),proof:'a'.repeat(64)}).map(([k,v])=>[k,{value:v}]));
+  consent:'yes',website:'','cf-turnstile-response':'challenge-token-1'};
+function page(id,answer,now=initial+1,seed=base){
+  const values={...seed,submission_id:id,issued_at:String(initial),proof:'a'.repeat(64)};
+  const elements=Object.fromEntries(Object.entries(values).map(([k,v])=>[k,{value:v}]));
+  elements.consent.checked=values.consent==='yes';
   const button={disabled:false},result={textContent:''},handlers={};
   const form={elements,action:'/v1/public-leads',querySelector:()=>button,
     addEventListener:(event,handler)=>handlers[event]=handler};
@@ -199,39 +202,63 @@ function page(id,answer,now=initial+1){
   let calls=0;
   const context={document:{getElementById:id=>id==='lead'?form:result},
     localStorage:storage,crypto:webcrypto,TextEncoder,URLSearchParams,
-    FormData:class{*[Symbol.iterator](){for(const [k,v] of Object.entries(elements))yield [k,v.value]}},
+    FormData:class{*[Symbol.iterator](){for(const [k,v] of Object.entries(elements)){
+      if(k!=='consent'||v.checked)yield [k,v.value];
+    }}},
     fetch:async(_url,options)=>{calls++;return answer(options)},
     Date:class extends Date{static now(){return now*1000}},window:{turnstile:{reset(){}}}};
   vm.runInNewContext(script,context);
   return {form,button,result,submit:()=>handlers.submit({preventDefault(){}}),calls:()=>calls};
 }
 (async()=>{
-  const one=page('1'.repeat(32),async()=>({ok:false,status:503,json:async()=>({error:'delivery_unavailable'})}));
+  let firstBody='';
+  const one=page('1'.repeat(32),async options=>{
+    firstBody=String(options.body);
+    return {ok:false,status:503,json:async()=>({error:'delivery_unavailable'})};
+  });
   await one.submit();
   assert.equal(one.calls(),1);
-  const pending=saved.get('msw.lead.pending.v1');
+  const pending=saved.get('msw.lead.pending.v2');
   assert.ok(pending);
-  assert.ok(!pending.includes('probe@example.invalid'));
-  assert.ok(!pending.includes('Techniczny opis'));
-  assert.equal(JSON.parse(pending).id,'1'.repeat(32));
+  const record=JSON.parse(pending);
+  assert.equal(record.id,'1'.repeat(32));
+  assert.equal(record.fields.email,'probe@example.invalid');
+  assert.equal(record.fields.message,'Techniczny opis testowego zgłoszenia.');
+  assert.equal(record.fields.consent,true);
+  assert.equal(Object.hasOwn(record.fields,'website'),false);
+  assert.equal(Object.hasOwn(record.fields,'cf-turnstile-response'),false);
+
+  const blank={name:'',email:'',phone:'',service:'',city:'',message:'',
+    consent:'yes',website:'','cf-turnstile-response':'challenge-token-2'};
   const two=page('2'.repeat(32),async options=>{
-    const body=String(options.body);
-    assert.ok(body.includes('submission_id='+('1'.repeat(32))));
+    const secondBody=String(options.body);
+    const first=new URLSearchParams(firstBody),second=new URLSearchParams(secondBody);
+    first.delete('cf-turnstile-response');second.delete('cf-turnstile-response');
+    assert.equal(String(second),String(first));
+    assert.equal(new URLSearchParams(secondBody).get('cf-turnstile-response'),'challenge-token-2');
     return {ok:true,status:200,json:async()=>({stored:true,baza_readback_verified:true,
       external_id:'render-'+('1'.repeat(32))})};
-  });
+  },initial+2,blank);
   assert.equal(two.form.elements.submission_id.value,'1'.repeat(32));
+  assert.equal(two.form.elements.email.value,'probe@example.invalid');
+  assert.equal(two.form.elements.message.value,'Techniczny opis testowego zgłoszenia.');
+  assert.equal(two.form.elements.consent.checked,true);
   await two.submit();
   assert.equal(two.calls(),1);
   assert.equal(saved.size,0);
   assert.equal(two.button.disabled,true);
+
   const expired=JSON.stringify({id:'3'.repeat(32),issued:String(initial-7201),
-    proof:'a'.repeat(64),digest:'b'.repeat(64)});
-  saved.set('msw.lead.pending.v1',expired);
+    proof:'a'.repeat(64),digest:'b'.repeat(64),fields:{...base,consent:true}});
+  saved.set('msw.lead.pending.v2',expired);
   const three=page('4'.repeat(32),async()=>{throw Error('must not fetch')});
   await three.submit();
   assert.equal(three.calls(),0);
   assert.equal(three.button.disabled,true);
+  const tombstone=saved.get('msw.lead.pending.v2');
+  assert.ok(tombstone);
+  assert.equal(tombstone.includes('probe@example.invalid'),false);
+  assert.equal(JSON.parse(tombstone).blocked,true);
 })().catch(err=>{console.error(err);process.exitCode=1});
 """
         result = subprocess.run(["node", "-e", harness], input=_RETRY_SCRIPT,
