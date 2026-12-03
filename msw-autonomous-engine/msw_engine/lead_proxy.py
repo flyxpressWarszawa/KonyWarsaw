@@ -12,6 +12,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 
 from .lead_delivery import BazaSender, DeliveryConflict, DeliveryUnavailable
@@ -19,6 +20,29 @@ from .lead_intake import IntakeError, MAX_BODY, _event
 
 PROCESS_BOOT_ID = secrets.token_hex(8)
 PROCESS_BOOT_MONOTONIC = time.monotonic()
+COMBO_CRON_HEARTBEAT_MAX_AGE_SECONDS = 5400
+
+
+class ComboCronHeartbeat:
+    """Process-local proof that the existing external cron reached this deploy recently."""
+
+    def __init__(self, *, max_age_seconds: int = COMBO_CRON_HEARTBEAT_MAX_AGE_SECONDS,
+                 clock=time.monotonic):
+        if not isinstance(max_age_seconds, int) or max_age_seconds < 60:
+            raise ValueError("heartbeat_max_age_invalid")
+        self.max_age_seconds = max_age_seconds
+        self.clock = clock
+        self._last_verified = None
+        self._lock = threading.Lock()
+
+    def record(self):
+        with self._lock:
+            self._last_verified = self.clock()
+
+    def fresh(self) -> bool:
+        with self._lock:
+            last_verified = self._last_verified
+        return last_verified is not None and 0 <= self.clock() - last_verified <= self.max_age_seconds
 
 
 def load_source_secrets(environ) -> dict[str, str]:
@@ -89,6 +113,27 @@ class LeadProxy:
                 "body_sha256": hashlib.sha256(raw).hexdigest(),
                 "signature_verified": True}
 
+    def cron_heartbeat(self, raw: bytes, timestamp: str, signature: str,
+                       *, now: int | None = None) -> dict:
+        """Verify a no-customer-data heartbeat from the already authorized host cron."""
+        if not 1 <= len(raw) <= 512:
+            raise IntakeError("body_limit", 413)
+        try:
+            request = json.loads(raw)
+            if not isinstance(request, dict) or set(request) != {"schema", "source", "nonce"} \
+                    or request["schema"] != "msw.combo-cron-heartbeat.v1" \
+                    or request["source"] != "mobilny-serwis-warszawa.pl" \
+                    or not isinstance(request["nonce"], str) \
+                    or not re.fullmatch(r"[a-f0-9]{32}", request["nonce"]):
+                raise ValueError("heartbeat")
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError, KeyError, TypeError):
+            raise IntakeError("invalid_heartbeat", 422) from None
+        self._verify_signature(raw, request["source"], timestamp, signature, now=now)
+        return {"schema": "msw.combo-cron-heartbeat-receipt.v1",
+                "source": request["source"], "nonce": request["nonce"],
+                "body_sha256": hashlib.sha256(raw).hexdigest(),
+                "signature_verified": True}
+
     def accept(self, raw: bytes, timestamp: str, signature: str, *, now: int | None = None) -> dict:
         event = _event(raw)
         self._verify_signature(raw, event["source"], timestamp, signature, now=now)
@@ -115,11 +160,15 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                   combo_sender_confirmed: bool = False,
                   combo_cron_confirmed: bool = False,
                   privacy_disclosure_verified: bool = False):
-    # The externally callable signed intake must obey the same readiness result
-    # advertised by /health. A configured key alone never enables customer traffic.
-    combo_intake_ready = (combo_secret_overlay_configured
-                          and combo_sender_confirmed
-                          and combo_cron_confirmed)
+    # A configured key and static cron flag are not proof that hourly execution
+    # continues. A process restart also clears the heartbeat and closes intake.
+    cron_heartbeat = ComboCronHeartbeat()
+
+    def combo_runtime_ready() -> bool:
+        return (combo_secret_overlay_configured
+                and combo_sender_confirmed
+                and combo_cron_confirmed
+                and cron_heartbeat.fresh())
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -132,6 +181,8 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                 public_form_enabled = public_form is not None
                 public_form_live = public_form_enabled and not public_form.test_only
                 public_intake_ready = public_form_live and privacy_verified
+                combo_cron_fresh = combo_cron_confirmed and cron_heartbeat.fresh()
+                combo_intake_ready = combo_runtime_ready()
                 uptime = round(time.monotonic() - PROCESS_BOOT_MONOTONIC, 2)
                 return self.reply(200, {"state": "ready",
                                         "customer_traffic_enabled": public_intake_ready
@@ -145,8 +196,11 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                                             combo_secret_overlay_configured,
                                         "combo_sender_confirmed":
                                             combo_sender_confirmed,
-                                        "combo_cron_confirmed":
+                                        "combo_cron_configured":
                                             combo_cron_confirmed,
+                                        "combo_cron_fresh": combo_cron_fresh,
+                                        "combo_cron_confirmed":
+                                            combo_cron_fresh,
                                         "combo_intake_ready": combo_intake_ready,
                                         "privacy_disclosure_verified":
                                             privacy_verified,
@@ -173,6 +227,22 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                     return self.reply(exc.status, {"error": str(exc)})
                 except (OSError, ValueError):
                     return self.reply(503, {"error": "delivery_unavailable_retry_same_event"})
+            if self.path == "/v1/combo-cron-heartbeat":
+                if not combo_secret_overlay_configured or not combo_cron_confirmed:
+                    return self.reply(404, {"error": "not_found"})
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not self.headers.get("Content-Type", "").lower().startswith("application/json"):
+                        raise IntakeError("invalid_heartbeat", 422)
+                    result = proxy.cron_heartbeat(self.rfile.read(length),
+                                                  self.headers.get("X-MSW-Timestamp", ""),
+                                                  self.headers.get("X-MSW-Signature", ""))
+                    cron_heartbeat.record()
+                    return self.reply(200, result)
+                except IntakeError as exc:
+                    return self.reply(exc.status, {"error": str(exc)})
+                except (OSError, ValueError):
+                    return self.reply(503, {"error": "heartbeat_unavailable"})
             if self.path == "/v1/combo-preflight":
                 if not combo_secret_overlay_configured:
                     return self.reply(404, {"error": "not_found"})
@@ -190,7 +260,7 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                     return self.reply(503, {"error": "preflight_unavailable"})
             if self.path != "/v1/leads":
                 return self.reply(404, {"error": "not_found"})
-            if not combo_intake_ready:
+            if not combo_runtime_ready():
                 return self.reply(404, {"error": "not_found"})
             try:
                 length = int(self.headers.get("Content-Length", "0"))
