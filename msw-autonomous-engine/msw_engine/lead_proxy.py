@@ -191,11 +191,20 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
     # continues. A process restart also clears the heartbeat and closes intake.
     cron_heartbeat = ComboCronHeartbeat()
 
+    def combo_runtime_blockers() -> list[str]:
+        blockers = []
+        if not combo_secret_overlay_configured:
+            blockers.append("secret_overlay_missing")
+        if not combo_sender_confirmed:
+            blockers.append("sender_unconfirmed")
+        if not combo_cron_confirmed:
+            blockers.append("cron_unconfigured")
+        elif not cron_heartbeat.fresh():
+            blockers.append("heartbeat_missing_or_stale")
+        return blockers
+
     def combo_runtime_ready() -> bool:
-        return (combo_secret_overlay_configured
-                and combo_sender_confirmed
-                and combo_cron_confirmed
-                and cron_heartbeat.fresh())
+        return not combo_runtime_blockers()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -236,6 +245,7 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                                         "combo_cron_max_age_seconds":
                                             cron_proof["max_age_seconds"],
                                         "combo_intake_ready": combo_intake_ready,
+                                        "combo_blockers": combo_runtime_blockers(),
                                         "privacy_disclosure_verified":
                                             privacy_verified,
                                         "cold_start_window": uptime < 30,
