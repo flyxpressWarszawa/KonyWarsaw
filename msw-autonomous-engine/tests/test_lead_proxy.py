@@ -85,6 +85,73 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(str(raised.exception), "source_not_attested")
         self.assertEqual(self.calls, [])
 
+    def test_health_closes_during_cross_source_proof_handover(self):
+        server = create_server(self.proxy, 0, host="127.0.0.1",
+                               combo_secret_overlay_configured=True,
+                               combo_sender_confirmed=True,
+                               combo_cron_confirmed=True,
+                               privacy_disclosure_verified=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base_url = f"http://127.0.0.1:{server.server_port}"
+
+        def post(path, value, secret):
+            raw = json.dumps(value, separators=(",", ":")).encode()
+            stamp = str(int(time.time()))
+            signature = "v1=" + hmac.new(
+                secret.encode(), stamp.encode() + b"." + raw,
+                hashlib.sha256).hexdigest()
+            request = Request(
+                base_url + path, raw,
+                {"X-MSW-Timestamp": stamp,
+                 "X-MSW-Signature": signature,
+                 "Content-Type": "application/json"}, method="POST")
+            with urlopen(request, timeout=3) as response:
+                return json.load(response)
+
+        central_preflight = {"schema": "msw.combo-preflight.v1",
+                             "source": "mobilny-serwis-warszawa.pl",
+                             "nonce": "1" * 32}
+        post("/v1/combo-preflight", central_preflight, SECRET)
+        post("/v1/combo-cron-heartbeat",
+             {"schema": "msw.combo-cron-heartbeat.v1",
+              "source": "mobilny-serwis-warszawa.pl",
+              "nonce": "2" * 32,
+              "preflight_nonce": central_preflight["nonce"]}, SECRET)
+        with urlopen(base_url + "/health", timeout=3) as response:
+            central_health = json.load(response)
+        self.assertTrue(central_health["combo_intake_ready"])
+        self.assertEqual(central_health["combo_attested_source"],
+                         "mobilny-serwis-warszawa.pl")
+        self.assertEqual(central_health["combo_blockers"], [])
+
+        satellite_preflight = {"schema": "msw.combo-preflight.v1",
+                               "source": "wideodom.eu",
+                               "nonce": "3" * 32}
+        post("/v1/combo-preflight", satellite_preflight, SATELLITE_SECRET)
+        with urlopen(base_url + "/health", timeout=3) as response:
+            handover_health = json.load(response)
+        self.assertFalse(handover_health["combo_intake_ready"])
+        self.assertIsNone(handover_health["combo_attested_source"])
+        self.assertEqual(handover_health["combo_blockers"],
+                         ["proof_source_mismatch"])
+
+        post("/v1/combo-cron-heartbeat",
+             {"schema": "msw.combo-cron-heartbeat.v1",
+              "source": "wideodom.eu",
+              "nonce": "4" * 32,
+              "preflight_nonce": satellite_preflight["nonce"]},
+             SATELLITE_SECRET)
+        with urlopen(base_url + "/health", timeout=3) as response:
+            satellite_health = json.load(response)
+        self.assertTrue(satellite_health["combo_intake_ready"])
+        self.assertEqual(satellite_health["combo_attested_source"],
+                         "wideodom.eu")
+        self.assertEqual(satellite_health["combo_blockers"], [])
+        self.assertEqual(self.calls, [])
+
     def test_timeout_unverified_and_conflict_do_not_acknowledge(self):
         for error, status in [(DeliveryUnavailable("timeout"), 503), (DeliveryConflict("identity"), 409)]:
             self.result = error
