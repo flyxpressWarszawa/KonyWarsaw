@@ -74,12 +74,38 @@ class ComboCronHeartbeat:
 
 
 class ComboSenderPreflight(ComboCronHeartbeat):
-    """Process-local proof that the configured COMBO sender shares the managed key."""
+    """Process-local sender proof with one-use nonce binding for the next cron heartbeat."""
 
     def __init__(self, *, max_age_seconds: int = COMBO_SENDER_PREFLIGHT_MAX_AGE_SECONDS,
                  replay_window_seconds: int = 300, clock=time.monotonic):
         super().__init__(max_age_seconds=max_age_seconds,
                          replay_window_seconds=replay_window_seconds, clock=clock)
+        self._pending_nonces = {}
+
+    def record(self, source: str, nonce: str) -> bool:
+        accepted = super().record(source, nonce)
+        if not accepted:
+            return False
+        with self._lock:
+            now = self.clock()
+            cutoff = now - self.replay_window_seconds
+            self._pending_nonces = {
+                key: seen_at for key, seen_at in self._pending_nonces.items()
+                if seen_at >= cutoff
+            }
+            self._pending_nonces[(source, nonce)] = now
+        return True
+
+    def consume(self, source: str, nonce: str) -> bool:
+        """Consume exactly one fresh preflight nonce for the same signed source."""
+        with self._lock:
+            now = self.clock()
+            cutoff = now - self.replay_window_seconds
+            self._pending_nonces = {
+                key: seen_at for key, seen_at in self._pending_nonces.items()
+                if seen_at >= cutoff
+            }
+            return self._pending_nonces.pop((source, nonce), None) is not None
 
 
 def load_source_secrets(environ) -> dict[str, str]:
@@ -157,17 +183,21 @@ class LeadProxy:
             raise IntakeError("body_limit", 413)
         try:
             request = json.loads(raw)
-            if not isinstance(request, dict) or set(request) != {"schema", "source", "nonce"} \
+            if not isinstance(request, dict) \
+                    or set(request) != {"schema", "source", "nonce", "preflight_nonce"} \
                     or request["schema"] != "msw.combo-cron-heartbeat.v1" \
                     or request["source"] != "mobilny-serwis-warszawa.pl" \
                     or not isinstance(request["nonce"], str) \
-                    or not re.fullmatch(r"[a-f0-9]{32}", request["nonce"]):
+                    or not re.fullmatch(r"[a-f0-9]{32}", request["nonce"]) \
+                    or not isinstance(request["preflight_nonce"], str) \
+                    or not re.fullmatch(r"[a-f0-9]{32}", request["preflight_nonce"]):
                 raise ValueError("heartbeat")
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError, KeyError, TypeError):
             raise IntakeError("invalid_heartbeat", 422) from None
         self._verify_signature(raw, request["source"], timestamp, signature, now=now)
         return {"schema": "msw.combo-cron-heartbeat-receipt.v1",
                 "source": request["source"], "nonce": request["nonce"],
+                "preflight_nonce": request["preflight_nonce"],
                 "body_sha256": hashlib.sha256(raw).hexdigest(),
                 "signature_verified": True}
 
@@ -308,6 +338,9 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                     result = proxy.cron_heartbeat(self.rfile.read(length),
                                                   self.headers.get("X-MSW-Timestamp", ""),
                                                   self.headers.get("X-MSW-Signature", ""))
+                    if not sender_preflight.consume(
+                            result["source"], result["preflight_nonce"]):
+                        raise IntakeError("preflight_sequence_unverified", 409)
                     if not cron_heartbeat.record(result["source"], result["nonce"]):
                         raise IntakeError("heartbeat_replay", 409)
                     return self.reply(200, result)
