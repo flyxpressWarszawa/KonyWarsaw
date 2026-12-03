@@ -201,9 +201,12 @@ class LeadProxy:
                 "body_sha256": hashlib.sha256(raw).hexdigest(),
                 "signature_verified": True}
 
-    def accept(self, raw: bytes, timestamp: str, signature: str, *, now: int | None = None) -> dict:
+    def accept(self, raw: bytes, timestamp: str, signature: str, *, now: int | None = None,
+               expected_source: str | None = None) -> dict:
         event = _event(raw)
         self._verify_signature(raw, event["source"], timestamp, signature, now=now)
+        if expected_source is not None and event["source"] != expected_source:
+            raise IntakeError("source_not_attested", 403)
         try:
             receipt = self.send(raw)
         except DeliveryConflict:
@@ -252,8 +255,16 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
             blockers.append("privacy_disclosure_unverified")
         return blockers
 
+    def combo_attested_source() -> str | None:
+        sender_proof = sender_preflight.snapshot()
+        cron_proof = cron_heartbeat.snapshot()
+        if (not sender_proof["fresh"] or not cron_proof["fresh"]
+                or sender_proof["source"] != cron_proof["source"]):
+            return None
+        return sender_proof["source"]
+
     def combo_runtime_ready() -> bool:
-        return not combo_runtime_blockers()
+        return not combo_runtime_blockers() and combo_attested_source() is not None
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -372,14 +383,17 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                     return self.reply(503, {"error": "preflight_unavailable"})
             if self.path != "/v1/leads":
                 return self.reply(404, {"error": "not_found"})
-            if not combo_runtime_ready():
+            attested_source = combo_attested_source()
+            if not combo_runtime_ready() or attested_source is None:
                 return self.reply(404, {"error": "not_found"})
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 if length < 1 or length > MAX_BODY:
                     raise IntakeError("body_limit", 413)
-                result = proxy.accept(self.rfile.read(length), self.headers.get("X-MSW-Timestamp", ""),
-                                      self.headers.get("X-MSW-Signature", ""))
+                result = proxy.accept(
+                    self.rfile.read(length), self.headers.get("X-MSW-Timestamp", ""),
+                    self.headers.get("X-MSW-Signature", ""),
+                    expected_source=attested_source)
                 self.reply(200, result)
             except IntakeError as exc:
                 self.reply(exc.status, {"error": str(exc)})
