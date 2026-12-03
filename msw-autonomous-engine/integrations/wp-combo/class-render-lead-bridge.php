@@ -142,14 +142,16 @@ final class MSWPC_Render_Lead_Bridge {
             && ($receipt['signature_verified'] ?? false) === true
             && is_string($receipt['body_sha256'] ?? null)
             && hash_equals(hash('sha256', $raw), $receipt['body_sha256']);
-        return ['state'=>$verified ? 'preflight_verified' : 'preflight_unverified'];
+        return $verified
+            ? ['state'=>'preflight_verified', 'nonce'=>$nonce]
+            : ['state'=>'preflight_unverified'];
     }
 
     /**
      * Prove that the already-authorized central host cron reached this deploy.
      * The heartbeat contains no lead, contact or queue identifier and creates no schedule.
      */
-    private static function send_cron_heartbeat(): array {
+    private static function send_cron_heartbeat(string $preflight_nonce): array {
         if (self::source() !== self::CENTRAL_SOURCE) return ['state'=>'cron_heartbeat_not_required'];
         $parts = wp_parse_url(MSWPC_RENDER_LEAD_ENDPOINT);
         if (!is_array($parts) || !is_string($parts['host'] ?? null)) {
@@ -160,7 +162,8 @@ final class MSWPC_Render_Lead_Bridge {
             $raw = wp_json_encode([
                 'schema'=>'msw.combo-cron-heartbeat.v1',
                 'source'=>self::CENTRAL_SOURCE,
-                'nonce'=>$nonce
+                'nonce'=>$nonce,
+                'preflight_nonce'=>$preflight_nonce
             ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         } catch (Throwable $e) {
             return ['state'=>'cron_heartbeat_unverified'];
@@ -185,6 +188,7 @@ final class MSWPC_Render_Lead_Bridge {
             && ($receipt['schema'] ?? '') === 'msw.combo-cron-heartbeat-receipt.v1'
             && ($receipt['source'] ?? '') === self::CENTRAL_SOURCE
             && ($receipt['nonce'] ?? '') === $nonce
+            && ($receipt['preflight_nonce'] ?? '') === $preflight_nonce
             && ($receipt['signature_verified'] ?? false) === true
             && is_string($receipt['body_sha256'] ?? null)
             && hash_equals(hash('sha256', $raw), $receipt['body_sha256']);
@@ -198,7 +202,7 @@ final class MSWPC_Render_Lead_Bridge {
         $preflight = self::preflight();
         if (!in_array(($preflight['state'] ?? ''),
                 ['preflight_verified', 'preflight_not_required'], true)) return $preflight;
-        $heartbeat = self::send_cron_heartbeat();
+        $heartbeat = self::send_cron_heartbeat((string)($preflight['nonce'] ?? ''));
         if (($heartbeat['state'] ?? '') === 'cron_heartbeat_unverified') return $heartbeat;
         // Scan at most 50 records per tick, rotating across the whole local index.
         // A fixed last-50 window can permanently strand an older pending lead.
