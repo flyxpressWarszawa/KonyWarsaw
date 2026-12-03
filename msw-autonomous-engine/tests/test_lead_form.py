@@ -360,10 +360,14 @@ function page(id,answer,now=initial+1,seed=base){
         with urlopen(url, timeout=3) as response:
             health = json.load(response)
         self.assertTrue(health["combo_secret_overlay_configured"])
-        self.assertTrue(health["combo_sender_confirmed"])
+        self.assertTrue(health["combo_sender_configured"])
+        self.assertFalse(health["combo_sender_fresh"])
+        self.assertFalse(health["combo_sender_confirmed"])
         self.assertTrue(health["combo_cron_configured"])
         self.assertFalse(health["combo_cron_fresh"])
         self.assertFalse(health["combo_cron_confirmed"])
+        self.assertEqual(health["combo_blockers"], [
+            "sender_preflight_missing_or_stale", "heartbeat_missing_or_stale"])
         self.assertFalse(health["combo_intake_ready"])
         self.assertFalse(health["customer_traffic_enabled"])
 
