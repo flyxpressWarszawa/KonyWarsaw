@@ -232,6 +232,10 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
     sender_preflight = ComboSenderPreflight()
     cron_heartbeat = ComboCronHeartbeat()
 
+    def privacy_ready() -> bool:
+        return (public_form.privacy_disclosure_ready(refresh=False)
+                if public_form is not None else bool(privacy_disclosure_verified))
+
     def combo_runtime_blockers() -> list[str]:
         blockers = []
         if not combo_secret_overlay_configured:
@@ -244,6 +248,8 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
             blockers.append("cron_unconfigured")
         elif not cron_heartbeat.fresh():
             blockers.append("heartbeat_missing_or_stale")
+        if not privacy_ready():
+            blockers.append("privacy_disclosure_unverified")
         return blockers
 
     def combo_runtime_ready() -> bool:
@@ -255,8 +261,7 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
 
         def do_GET(self):
             if self.path == "/health":
-                privacy_verified = (public_form.privacy_disclosure_ready(refresh=False)
-                                    if public_form is not None else privacy_disclosure_verified)
+                privacy_verified = privacy_ready()
                 public_form_enabled = public_form is not None
                 public_form_live = public_form_enabled and not public_form.test_only
                 public_intake_ready = public_form_live and privacy_verified
