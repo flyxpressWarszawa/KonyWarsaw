@@ -73,6 +73,8 @@ class LeadProxy:
 
 def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_form=None,
                   combo_secret_overlay_configured: bool = False,
+                  combo_sender_confirmed: bool = False,
+                  combo_cron_confirmed: bool = False,
                   privacy_disclosure_verified: bool = False):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -85,15 +87,23 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                 public_form_enabled = public_form is not None
                 public_form_live = public_form_enabled and not public_form.test_only
                 public_intake_ready = public_form_live and privacy_verified
+                combo_intake_ready = (combo_secret_overlay_configured
+                                      and combo_sender_confirmed
+                                      and combo_cron_confirmed)
                 uptime = round(time.monotonic() - PROCESS_BOOT_MONOTONIC, 2)
                 return self.reply(200, {"state": "ready",
                                         "customer_traffic_enabled": public_intake_ready
-                                            or combo_secret_overlay_configured,
+                                            or combo_intake_ready,
                                         "public_intake_ready": public_intake_ready,
                                         "public_form_enabled": public_form_enabled,
                                         "public_form_live": public_form_live,
                                         "combo_secret_overlay_configured":
                                             combo_secret_overlay_configured,
+                                        "combo_sender_confirmed":
+                                            combo_sender_confirmed,
+                                        "combo_cron_confirmed":
+                                            combo_cron_confirmed,
+                                        "combo_intake_ready": combo_intake_ready,
                                         "privacy_disclosure_verified":
                                             privacy_verified,
                                         "cold_start_window": uptime < 30,
@@ -185,6 +195,8 @@ if __name__ == "__main__":
                                      privacy_gate=privacy_gate)
     create_server(proxy, int(os.environ.get("PORT", "10000")), public_form=public_form,
                   combo_secret_overlay_configured="MSW_COMBO_LEAD_SECRET" in os.environ,
+                  combo_sender_confirmed=os.environ.get("MSW_COMBO_SENDER_CONFIRMED") == "1",
+                  combo_cron_confirmed=os.environ.get("MSW_COMBO_CRON_CONFIRMED") == "1",
                   privacy_disclosure_verified=privacy_disclosure_verified).serve_forever()
 
 
