@@ -17,11 +17,16 @@ class ProxyTest(unittest.TestCase):
     def test_cron_heartbeat_expires_fail_closed(self):
         now = [100.0]
         heartbeat = ComboCronHeartbeat(max_age_seconds=90, clock=lambda: now[0])
-        self.assertFalse(heartbeat.fresh())
-        heartbeat.record()
-        self.assertTrue(heartbeat.fresh())
+        self.assertEqual(heartbeat.snapshot(), {
+            "fresh": False, "age_seconds": None, "max_age_seconds": 90, "source": None})
+        heartbeat.record("mobilny-serwis-warszawa.pl")
+        self.assertEqual(heartbeat.snapshot(), {
+            "fresh": True, "age_seconds": 0.0, "max_age_seconds": 90,
+            "source": "mobilny-serwis-warszawa.pl"})
         now[0] += 91
-        self.assertFalse(heartbeat.fresh())
+        self.assertEqual(heartbeat.snapshot(), {
+            "fresh": False, "age_seconds": 91.0, "max_age_seconds": 90,
+            "source": "mobilny-serwis-warszawa.pl"})
 
     def test_scoped_combo_secret_overlay_preserves_other_sources(self):
         original = {"mobilny-serwis-warszawa.pl": "a" * 40, "wideodom.eu": "b" * 40}
@@ -92,6 +97,9 @@ class ProxyTest(unittest.TestCase):
         self.assertFalse(first["public_form_live"])
         self.assertFalse(first["combo_intake_ready"])
         self.assertFalse(first["customer_traffic_enabled"])
+        self.assertIsNone(first["combo_cron_last_verified_source"])
+        self.assertIsNone(first["combo_cron_age_seconds"])
+        self.assertEqual(first["combo_cron_max_age_seconds"], 5400)
         self.assertRegex(first["process_boot_id"], r"^[a-f0-9]{16}$")
         self.assertEqual(first["process_boot_id"], second["process_boot_id"])
         self.assertGreaterEqual(second["process_uptime_seconds"], first["process_uptime_seconds"])
@@ -161,6 +169,11 @@ class ProxyTest(unittest.TestCase):
         self.assertTrue(health["combo_cron_configured"])
         self.assertTrue(health["combo_cron_fresh"])
         self.assertTrue(health["combo_cron_confirmed"])
+        self.assertEqual(health["combo_cron_last_verified_source"],
+                         "mobilny-serwis-warszawa.pl")
+        self.assertGreaterEqual(health["combo_cron_age_seconds"], 0)
+        self.assertLessEqual(health["combo_cron_age_seconds"], 1)
+        self.assertEqual(health["combo_cron_max_age_seconds"], 5400)
         self.assertTrue(health["combo_intake_ready"])
         self.assertEqual(self.calls, [])
 
