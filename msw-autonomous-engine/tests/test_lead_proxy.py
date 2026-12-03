@@ -81,13 +81,47 @@ class ProxyTest(unittest.TestCase):
         self.assertTrue(first["combo_secret_overlay_configured"])
         self.assertFalse(first["public_form_enabled"])
         self.assertFalse(first["public_form_live"])
+        self.assertFalse(first["combo_intake_ready"])
+        self.assertFalse(first["customer_traffic_enabled"])
         self.assertRegex(first["process_boot_id"], r"^[a-f0-9]{16}$")
         self.assertEqual(first["process_boot_id"], second["process_boot_id"])
         self.assertGreaterEqual(second["process_uptime_seconds"], first["process_uptime_seconds"])
         self.assertNotIn("c" * 48, json.dumps(first))
 
+    def test_signed_intake_is_hidden_until_every_combo_gate_is_true(self):
+        url_path = "/v1/leads"
+        cases = [
+            {"combo_secret_overlay_configured": False,
+             "combo_sender_confirmed": True, "combo_cron_confirmed": True},
+            {"combo_secret_overlay_configured": True,
+             "combo_sender_confirmed": False, "combo_cron_confirmed": True},
+            {"combo_secret_overlay_configured": True,
+             "combo_sender_confirmed": True, "combo_cron_confirmed": False},
+        ]
+        for flags in cases:
+            with self.subTest(flags=flags):
+                server = create_server(self.proxy, 0, host="127.0.0.1", **flags)
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    request = Request(
+                        f"http://127.0.0.1:{server.server_port}{url_path}",
+                        self.raw, {"X-MSW-Timestamp": self.stamp,
+                                   "X-MSW-Signature": self.signature,
+                                   "Content-Type": "application/json"}, method="POST")
+                    with self.assertRaises(HTTPError) as failed:
+                        urlopen(request, timeout=3)
+                    self.assertEqual(failed.exception.code, 404)
+                finally:
+                    server.shutdown()
+                    server.server_close()
+        self.assertEqual(self.calls, [])
+
     def test_retry_same_body_gets_http_ack_only_after_verified_baza_receipt(self):
-        server = create_server(self.proxy, 0, host="127.0.0.1")
+        server = create_server(self.proxy, 0, host="127.0.0.1",
+                               combo_secret_overlay_configured=True,
+                               combo_sender_confirmed=True,
+                               combo_cron_confirmed=True)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.server_close)
