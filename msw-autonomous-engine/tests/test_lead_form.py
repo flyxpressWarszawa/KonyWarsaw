@@ -13,7 +13,8 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from msw_engine.lead_delivery import DeliveryUnavailable
-from msw_engine.lead_form import PrivacyDisclosureVerifier, PublicLeadForm, TurnstileVerifier, _RETRY_SCRIPT
+from msw_engine.lead_form import (PrivacyDisclosureGate, PrivacyDisclosureVerifier,
+                                  PublicLeadForm, TurnstileVerifier, _RETRY_SCRIPT)
 from msw_engine.lead_intake import IntakeError
 from msw_engine.lead_proxy import LeadProxy, create_server
 
@@ -54,17 +55,23 @@ class FormTest(unittest.TestCase):
     def raw(self, values=None):
         return urlencode(values or self.values).encode()
 
+    def enable_live(self):
+        self.form.test_only = False
+        self.form.privacy_disclosure_verified = True
+
     def test_live_form_requires_verified_external_disclosure(self):
         with self.assertRaisesRegex(ValueError, "privacy_disclosure_unverified"):
             PublicLeadForm(self.proxy, source=SOURCE, source_secret=SECRET,
                            form_secret=FORM_SECRET, site_key="site-key",
                            privacy_url="https://mobilny-serwis-warszawa.pl/polityka/",
                            verify_human=lambda *_: True, test_only=False)
+        gate = PrivacyDisclosureGate(lambda: True)
+        self.assertTrue(gate(force=True))
         live = PublicLeadForm(self.proxy, source=SOURCE, source_secret=SECRET,
                               form_secret=FORM_SECRET, site_key="site-key",
                               privacy_url="https://mobilny-serwis-warszawa.pl/polityka/",
                               verify_human=lambda *_: True, test_only=False,
-                              privacy_disclosure_verified=True)
+                              privacy_disclosure_verified=True, privacy_gate=gate)
         self.assertFalse(live.test_only)
 
     def test_privacy_document_requires_marker_and_both_processors(self):
@@ -78,6 +85,47 @@ class FormTest(unittest.TestCase):
             PrivacyDisclosureVerifier("http://mobilny-serwis-warszawa.pl/polityka/")
         with self.assertRaisesRegex(ValueError, "privacy_url_invalid"):
             PrivacyDisclosureVerifier("https://foreign.example/polityka/")
+
+    def test_privacy_gate_expires_and_fails_closed(self):
+        now = [100.0]
+        results = [True, False]
+        gate = PrivacyDisclosureGate(lambda: results.pop(0), ttl_seconds=60,
+                                     clock=lambda: now[0])
+        self.assertTrue(gate(force=True))
+        self.assertTrue(gate())
+        self.assertTrue(gate.cached())
+        now[0] += 60
+        self.assertFalse(gate.cached())
+        self.assertFalse(gate())
+        self.assertFalse(gate.cached())
+
+    def test_live_route_closes_when_disclosure_becomes_invalid(self):
+        now = [100.0]
+        results = [True, False]
+        gate = PrivacyDisclosureGate(lambda: results.pop(0), ttl_seconds=60,
+                                     clock=lambda: now[0])
+        self.assertTrue(gate(force=True))
+        live = PublicLeadForm(self.proxy, source=SOURCE, source_secret=SECRET,
+                              form_secret=FORM_SECRET, site_key="site-key",
+                              privacy_url="https://mobilny-serwis-warszawa.pl/polityka/",
+                              verify_human=lambda *_: True, test_only=False,
+                              privacy_disclosure_verified=True, privacy_gate=gate)
+        server = create_server(self.proxy, 0, host="127.0.0.1", public_form=live)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}"
+        with urlopen(url + "/zgloszenie", timeout=3) as response:
+            self.assertEqual(response.status, 200)
+        now[0] += 60
+        with self.assertRaises(HTTPError) as error:
+            urlopen(url + "/zgloszenie", timeout=3)
+        self.assertEqual(error.exception.code, 503)
+        self.assertEqual(json.load(error.exception)["error"], "privacy_disclosure_unverified")
+        with urlopen(url + "/health", timeout=3) as response:
+            health = json.load(response)
+        self.assertFalse(health["privacy_disclosure_verified"])
 
     def test_processor_disclosure_precedes_consent(self):
         page = self.form.page(now=NOW)
@@ -148,7 +196,7 @@ function page(id,answer,now=initial+1){
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_receipt_only_after_matching_readback_and_exact_retry(self):
-        self.form.test_only = False
+        self.enable_live()
         first = self.form.accept(self.raw(), now=NOW + 1)
         second = self.form.accept(self.raw(), now=NOW + 2)
         self.assertEqual(first, second)
@@ -181,7 +229,7 @@ function page(id,answer,now=initial+1){
         self.assertEqual(self.tokens, [])
 
     def test_failed_human_verification_and_baza_timeout_never_ack(self):
-        self.form.test_only = False
+        self.enable_live()
         self.form.verify_human = lambda *_: False
         with self.assertRaises(IntakeError) as error:
             self.form.accept(self.raw(), now=NOW + 1)
@@ -209,7 +257,7 @@ function page(id,answer,now=initial+1){
         self.assertEqual(error.exception.code, 404)
 
     def test_http_route_when_enabled_returns_verified_receipt(self):
-        self.form.test_only = False
+        self.enable_live()
         server = create_server(self.proxy, 0, host="127.0.0.1", public_form=self.form)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -231,7 +279,7 @@ function page(id,answer,now=initial+1){
         self.assertEqual(result["baza_readback_verified"], True)
 
     def test_http_baza_outage_returns_503_then_same_form_receives_receipt(self):
-        self.form.test_only = False
+        self.enable_live()
         saved_send = self.proxy.send
         attempts = []
         def uncertain_then_store(raw):
