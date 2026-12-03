@@ -88,6 +88,53 @@ final class MSWPC_Render_Lead_Bridge {
     }
 
     /**
+     * Manually prove the managed shared-secret path before enabling COMBO delivery.
+     * This request contains no lead, contact or queue identifier and is never run by tick().
+     */
+    public static function preflight(): array {
+        if (!self::configured()) return ['state'=>'disabled'];
+        if (self::source() !== self::CENTRAL_SOURCE) return ['state'=>'preflight_not_required'];
+        $parts = wp_parse_url(MSWPC_RENDER_LEAD_ENDPOINT);
+        if (!is_array($parts) || !is_string($parts['host'] ?? null)) {
+            return ['state'=>'preflight_unverified'];
+        }
+        try {
+            $nonce = bin2hex(random_bytes(16));
+            $raw = wp_json_encode([
+                'schema'=>'msw.combo-preflight.v1',
+                'source'=>self::CENTRAL_SOURCE,
+                'nonce'=>$nonce
+            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        } catch (Throwable $e) {
+            return ['state'=>'preflight_unverified'];
+        }
+        if (!is_string($raw) || strlen($raw) < 1 || strlen($raw) > 512) {
+            return ['state'=>'preflight_unverified'];
+        }
+        $timestamp = (string)time();
+        $signature = 'v1=' . hash_hmac('sha256', $timestamp . '.' . $raw, MSWPC_RENDER_LEAD_SECRET);
+        $endpoint = 'https://' . $parts['host'] . '/v1/combo-preflight';
+        $res = wp_safe_remote_post($endpoint, [
+            'timeout'=>12, 'redirection'=>0, 'sslverify'=>true,
+            'reject_unsafe_urls'=>true, 'limit_response_size'=>2048,
+            'headers'=>['Content-Type'=>'application/json','X-MSW-Timestamp'=>$timestamp,
+                'X-MSW-Signature'=>$signature], 'body'=>$raw
+        ]);
+        if (is_wp_error($res) || (int)wp_remote_retrieve_response_code($res) !== 200) {
+            return ['state'=>'preflight_unverified'];
+        }
+        $receipt = json_decode((string)wp_remote_retrieve_body($res), true);
+        $verified = is_array($receipt)
+            && ($receipt['schema'] ?? '') === 'msw.combo-preflight-receipt.v1'
+            && ($receipt['source'] ?? '') === self::CENTRAL_SOURCE
+            && ($receipt['nonce'] ?? '') === $nonce
+            && ($receipt['signature_verified'] ?? false) === true
+            && is_string($receipt['body_sha256'] ?? null)
+            && hash_equals(hash('sha256', $raw), $receipt['body_sha256']);
+        return ['state'=>$verified ? 'preflight_verified' : 'preflight_unverified'];
+    }
+
+    /**
      * Prove that the already-authorized central host cron reached this deploy.
      * The heartbeat contains no lead, contact or queue identifier and creates no schedule.
      */
