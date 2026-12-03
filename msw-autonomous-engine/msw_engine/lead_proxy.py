@@ -34,6 +34,18 @@ def load_source_secrets(environ) -> dict[str, str]:
     return source_secrets
 
 
+def load_privacy_disclosure(environ, *, verifier_factory=None):
+    """Verify the public disclosure at boot without enabling a customer route."""
+    privacy_url = environ.get("MSW_PRIVACY_URL")
+    if privacy_url is None:
+        return None, False
+    from .lead_form import PrivacyDisclosureGate, PrivacyDisclosureVerifier
+    verifier = (PrivacyDisclosureVerifier(privacy_url) if verifier_factory is None
+                else verifier_factory(privacy_url))
+    gate = PrivacyDisclosureGate(verifier)
+    return gate, gate(force=True)
+
+
 class LeadProxy:
     def __init__(self, source_secrets: dict[str, str], send):
         if not isinstance(source_secrets, dict) or not source_secrets or any(
@@ -171,17 +183,13 @@ if __name__ == "__main__":
                         sites_token=os.environ["MSW_SITES_AUTH_TOKEN"])
     proxy = LeadProxy(secrets, sender)
     public_form = None
-    privacy_disclosure_verified = False
+    privacy_gate, privacy_disclosure_verified = load_privacy_disclosure(os.environ)
     if os.environ.get("MSW_PUBLIC_FORM_ENABLED") == "1":
-        from .lead_form import (PrivacyDisclosureGate, PrivacyDisclosureVerifier,
-                                PublicLeadForm, TurnstileVerifier)
+        from .lead_form import PublicLeadForm, TurnstileVerifier
         source = "mobilny-serwis-warszawa.pl"
         privacy_url = os.environ["MSW_PRIVACY_URL"]
         live = os.environ.get("MSW_PUBLIC_FORM_LIVE") == "1"
-        privacy_gate = None
         if live:
-            privacy_gate = PrivacyDisclosureGate(PrivacyDisclosureVerifier(privacy_url))
-            privacy_disclosure_verified = privacy_gate(force=True)
             if not privacy_disclosure_verified:
                 raise ValueError("privacy_disclosure_unverified")
         public_form = PublicLeadForm(proxy, source=source, source_secret=secrets[source],
