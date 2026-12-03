@@ -56,11 +56,8 @@ class FormTest(unittest.TestCase):
         return urlencode(values or self.values).encode()
 
     def enable_live(self):
-        gate = PrivacyDisclosureGate(lambda: True)
-        self.assertTrue(gate(force=True))
-        self.form.privacy_gate = gate
-        self.form.privacy_disclosure_verified = True
         self.form.test_only = False
+        self.form.privacy_disclosure_verified = True
 
     def test_live_form_requires_verified_external_disclosure(self):
         with self.assertRaisesRegex(ValueError, "privacy_disclosure_unverified"):
@@ -255,9 +252,26 @@ function page(id,answer,now=initial+1){
             health = json.load(response)
         self.assertEqual(health["public_form_enabled"], False)
         self.assertEqual(health["public_form_live"], False)
+        self.assertEqual(health["public_intake_ready"], False)
+        self.assertEqual(health["customer_traffic_enabled"], False)
+        self.assertIsInstance(health["cold_start_window"], bool)
         with self.assertRaises(HTTPError) as error:
             urlopen(url, timeout=3)
         self.assertEqual(error.exception.code, 404)
+
+    def test_health_distinguishes_combo_overlay_from_public_form(self):
+        server = create_server(self.proxy, 0, host="127.0.0.1",
+                               combo_secret_overlay_configured=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}/health"
+        with urlopen(url, timeout=3) as response:
+            health = json.load(response)
+        self.assertTrue(health["customer_traffic_enabled"])
+        self.assertTrue(health["combo_secret_overlay_configured"])
+        self.assertFalse(health["public_intake_ready"])
 
     def test_http_route_when_enabled_returns_verified_receipt(self):
         self.enable_live()
@@ -271,6 +285,8 @@ function page(id,answer,now=initial+1){
             health = json.load(response)
         self.assertEqual(health["public_form_enabled"], True)
         self.assertEqual(health["public_form_live"], True)
+        self.assertEqual(health["public_intake_ready"], True)
+        self.assertEqual(health["customer_traffic_enabled"], True)
         with urlopen(url + "/zgloszenie", timeout=3) as response:
             page = response.read().decode()
         values = fields(page)
