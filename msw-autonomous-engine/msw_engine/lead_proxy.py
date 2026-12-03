@@ -232,6 +232,8 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                     return self.reply(404, {"error": "not_found"})
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
+                    if not 1 <= length <= 512:
+                        raise IntakeError("body_limit", 413)
                     if not self.headers.get("Content-Type", "").lower().startswith("application/json"):
                         raise IntakeError("invalid_heartbeat", 422)
                     result = proxy.cron_heartbeat(self.rfile.read(length),
