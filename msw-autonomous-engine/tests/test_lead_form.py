@@ -16,7 +16,7 @@ from msw_engine.lead_delivery import DeliveryUnavailable
 from msw_engine.lead_form import (PrivacyDisclosureGate, PrivacyDisclosureVerifier,
                                   PublicLeadForm, TurnstileVerifier, _RETRY_SCRIPT)
 from msw_engine.lead_intake import IntakeError
-from msw_engine.lead_proxy import LeadProxy, create_server
+from msw_engine.lead_proxy import LeadProxy, create_server, load_privacy_disclosure
 
 
 SOURCE = "mobilny-serwis-warszawa.pl"
@@ -106,6 +106,37 @@ class FormTest(unittest.TestCase):
         self.assertFalse(gate.cached())
         self.assertFalse(gate())
         self.assertFalse(gate.cached())
+
+    def test_disabled_form_reports_boot_verified_disclosure_without_opening_routes(self):
+        seen = []
+        privacy_url = "https://mobilny-serwis-warszawa.pl/polityka-prywatnosci-msw/"
+        gate, verified = load_privacy_disclosure(
+            {"MSW_PRIVACY_URL": privacy_url},
+            verifier_factory=lambda url: seen.append(url) or (lambda: True))
+        self.assertEqual(seen, [privacy_url])
+        self.assertTrue(verified)
+        self.assertTrue(gate.cached())
+        server = create_server(self.proxy, 0, host="127.0.0.1",
+                               privacy_disclosure_verified=verified)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}"
+        with urlopen(url + "/health", timeout=3) as response:
+            health = json.load(response)
+        self.assertTrue(health["privacy_disclosure_verified"])
+        self.assertFalse(health["public_form_enabled"])
+        self.assertFalse(health["customer_traffic_enabled"])
+        with self.assertRaises(HTTPError) as error:
+            urlopen(url + "/zgloszenie", timeout=3)
+        self.assertEqual(error.exception.code, 404)
+
+    def test_absent_privacy_url_stays_unverified_without_a_probe(self):
+        gate, verified = load_privacy_disclosure(
+            {}, verifier_factory=lambda _: self.fail("unexpected privacy probe"))
+        self.assertIsNone(gate)
+        self.assertFalse(verified)
 
     def test_live_route_closes_when_disclosure_becomes_invalid(self):
         now = [100.0]
