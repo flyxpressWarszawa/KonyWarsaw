@@ -80,6 +80,8 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
 
         def do_GET(self):
             if self.path == "/health":
+                privacy_verified = (public_form.privacy_disclosure_ready(refresh=False)
+                                    if public_form is not None else privacy_disclosure_verified)
                 return self.reply(200, {"state": "ready",
                                         "public_form_enabled": public_form is not None,
                                         "public_form_live": public_form is not None
@@ -87,12 +89,15 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                                         "combo_secret_overlay_configured":
                                             combo_secret_overlay_configured,
                                         "privacy_disclosure_verified":
-                                            privacy_disclosure_verified,
+                                            privacy_verified,
                                         "process_boot_id": PROCESS_BOOT_ID,
                                         "process_uptime_seconds": round(
                                             time.monotonic() - PROCESS_BOOT_MONOTONIC, 2)})
             if self.path == "/zgloszenie" and public_form is not None:
-                return self.reply_html(200, public_form.page())
+                try:
+                    return self.reply_html(200, public_form.page())
+                except IntakeError as exc:
+                    return self.reply(exc.status, {"error": str(exc)})
             self.reply(404, {"error": "not_found"})
 
         def do_POST(self):
@@ -152,12 +157,15 @@ if __name__ == "__main__":
     public_form = None
     privacy_disclosure_verified = False
     if os.environ.get("MSW_PUBLIC_FORM_ENABLED") == "1":
-        from .lead_form import PrivacyDisclosureVerifier, PublicLeadForm, TurnstileVerifier
+        from .lead_form import (PrivacyDisclosureGate, PrivacyDisclosureVerifier,
+                                PublicLeadForm, TurnstileVerifier)
         source = "mobilny-serwis-warszawa.pl"
         privacy_url = os.environ["MSW_PRIVACY_URL"]
         live = os.environ.get("MSW_PUBLIC_FORM_LIVE") == "1"
+        privacy_gate = None
         if live:
-            privacy_disclosure_verified = PrivacyDisclosureVerifier(privacy_url)()
+            privacy_gate = PrivacyDisclosureGate(PrivacyDisclosureVerifier(privacy_url))
+            privacy_disclosure_verified = privacy_gate(force=True)
             if not privacy_disclosure_verified:
                 raise ValueError("privacy_disclosure_unverified")
         public_form = PublicLeadForm(proxy, source=source, source_secret=secrets[source],
@@ -167,7 +175,8 @@ if __name__ == "__main__":
                                      verify_human=TurnstileVerifier(os.environ["MSW_TURNSTILE_SECRET"],
                                                                     os.environ["MSW_TURNSTILE_HOSTNAME"]),
                                      test_only=not live,
-                                     privacy_disclosure_verified=privacy_disclosure_verified)
+                                     privacy_disclosure_verified=privacy_disclosure_verified,
+                                     privacy_gate=privacy_gate)
     create_server(proxy, int(os.environ.get("PORT", "10000")), public_form=public_form,
                   combo_secret_overlay_configured="MSW_COMBO_LEAD_SECRET" in os.environ,
                   privacy_disclosure_verified=privacy_disclosure_verified).serve_forever()
