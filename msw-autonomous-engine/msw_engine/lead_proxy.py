@@ -54,17 +54,44 @@ class LeadProxy:
             raise ValueError("intake_secrets_invalid")
         self.source_secrets, self.send = source_secrets, send
 
-    def accept(self, raw: bytes, timestamp: str, signature: str, *, now: int | None = None) -> dict:
-        event = _event(raw)
-        secret = self.source_secrets.get(event["source"])
+    def _verify_signature(self, raw: bytes, source: str, timestamp: str,
+                          signature: str, *, now: int | None = None):
+        secret = self.source_secrets.get(source)
         if secret is None or not isinstance(timestamp, str) or not re.fullmatch(r"[0-9]{10,12}", timestamp):
             raise IntakeError("unauthorized", 401)
         now = int(time.time()) if now is None else now
-        if abs(now - int(timestamp)) > 300 or not isinstance(signature, str) or not re.fullmatch(r"v1=[a-f0-9]{64}", signature):
+        if abs(now - int(timestamp)) > 300 or not isinstance(signature, str) \
+                or not re.fullmatch(r"v1=[a-f0-9]{64}", signature):
             raise IntakeError("unauthorized", 401)
-        expected = "v1=" + hmac.new(secret.encode(), timestamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
+        expected = "v1=" + hmac.new(secret.encode(), timestamp.encode() + b"." + raw,
+                                    hashlib.sha256).hexdigest()
         if not hmac.compare_digest(signature, expected):
             raise IntakeError("unauthorized", 401)
+
+    def preflight(self, raw: bytes, timestamp: str, signature: str,
+                  *, now: int | None = None) -> dict:
+        """Prove the managed COMBO HMAC without storing or forwarding customer data."""
+        if not 1 <= len(raw) <= 512:
+            raise IntakeError("body_limit", 413)
+        try:
+            request = json.loads(raw)
+            if not isinstance(request, dict) or set(request) != {"schema", "source", "nonce"} \
+                    or request["schema"] != "msw.combo-preflight.v1" \
+                    or request["source"] != "mobilny-serwis-warszawa.pl" \
+                    or not isinstance(request["nonce"], str) \
+                    or not re.fullmatch(r"[a-f0-9]{32}", request["nonce"]):
+                raise ValueError("preflight")
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError, KeyError, TypeError):
+            raise IntakeError("invalid_preflight", 422) from None
+        self._verify_signature(raw, request["source"], timestamp, signature, now=now)
+        return {"schema": "msw.combo-preflight-receipt.v1",
+                "source": request["source"], "nonce": request["nonce"],
+                "body_sha256": hashlib.sha256(raw).hexdigest(),
+                "signature_verified": True}
+
+    def accept(self, raw: bytes, timestamp: str, signature: str, *, now: int | None = None) -> dict:
+        event = _event(raw)
+        self._verify_signature(raw, event["source"], timestamp, signature, now=now)
         try:
             receipt = self.send(raw)
         except DeliveryConflict:
@@ -111,6 +138,8 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                                         "public_form_live": public_form_live,
                                         "combo_secret_overlay_configured":
                                             combo_secret_overlay_configured,
+                                        "combo_signature_preflight_enabled":
+                                            combo_secret_overlay_configured,
                                         "combo_sender_confirmed":
                                             combo_sender_confirmed,
                                         "combo_cron_confirmed":
@@ -141,6 +170,21 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                     return self.reply(exc.status, {"error": str(exc)})
                 except (OSError, ValueError):
                     return self.reply(503, {"error": "delivery_unavailable_retry_same_event"})
+            if self.path == "/v1/combo-preflight":
+                if not combo_secret_overlay_configured:
+                    return self.reply(404, {"error": "not_found"})
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not self.headers.get("Content-Type", "").lower().startswith("application/json"):
+                        raise IntakeError("invalid_preflight", 422)
+                    result = proxy.preflight(self.rfile.read(length),
+                                             self.headers.get("X-MSW-Timestamp", ""),
+                                             self.headers.get("X-MSW-Signature", ""))
+                    return self.reply(200, result)
+                except IntakeError as exc:
+                    return self.reply(exc.status, {"error": str(exc)})
+                except (OSError, ValueError):
+                    return self.reply(503, {"error": "preflight_unavailable"})
             if self.path != "/v1/leads":
                 return self.reply(404, {"error": "not_found"})
             try:
