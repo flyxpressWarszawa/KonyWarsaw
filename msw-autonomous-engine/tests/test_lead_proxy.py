@@ -558,3 +558,12 @@ class ComboPreflightTest(unittest.TestCase):
         server = self.server(enabled=True)
         raw, stamp, signature = self.signed_preflight(
             extra={"email": "client@example.invalid"})
+        with self.assertRaises(HTTPError) as failed:
+            urlopen(self.request(server, raw, stamp, signature), timeout=3)
+        self.assertEqual(failed.exception.code, 422)
+        self.assertEqual(self.calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
