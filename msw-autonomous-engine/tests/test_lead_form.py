@@ -85,6 +85,10 @@ class FormTest(unittest.TestCase):
     def test_privacy_document_requires_marker_and_both_processors(self):
         valid = b"<html>MSW-LEAD-PRIVACY-V1 Render Cloudflare Turnstile</html>"
         self.assertTrue(PrivacyDisclosureVerifier.document_is_valid(valid))
+        self.assertTrue(PrivacyDisclosureVerifier.document_is_valid(
+            b"x" * 70000 + valid))
+        self.assertFalse(PrivacyDisclosureVerifier.document_is_valid(
+            b"x" * (PrivacyDisclosureVerifier.MAX_DOCUMENT_BYTES + 1)))
         self.assertFalse(PrivacyDisclosureVerifier.document_is_valid(
             b"<html>Render Cloudflare Turnstile</html>"))
         self.assertFalse(PrivacyDisclosureVerifier.document_is_valid(
