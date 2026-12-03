@@ -21,6 +21,7 @@ from .lead_intake import IntakeError, MAX_BODY, _event
 PROCESS_BOOT_ID = secrets.token_hex(8)
 PROCESS_BOOT_MONOTONIC = time.monotonic()
 COMBO_CRON_HEARTBEAT_MAX_AGE_SECONDS = 5400
+COMBO_SENDER_PREFLIGHT_MAX_AGE_SECONDS = 5400
 
 
 class ComboCronHeartbeat:
@@ -70,6 +71,15 @@ class ComboCronHeartbeat:
 
     def fresh(self) -> bool:
         return self.snapshot()["fresh"]
+
+
+class ComboSenderPreflight(ComboCronHeartbeat):
+    """Process-local proof that the configured COMBO sender shares the managed key."""
+
+    def __init__(self, *, max_age_seconds: int = COMBO_SENDER_PREFLIGHT_MAX_AGE_SECONDS,
+                 replay_window_seconds: int = 300, clock=time.monotonic):
+        super().__init__(max_age_seconds=max_age_seconds,
+                         replay_window_seconds=replay_window_seconds, clock=clock)
 
 
 def load_source_secrets(environ) -> dict[str, str]:
@@ -187,8 +197,9 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                   combo_sender_confirmed: bool = False,
                   combo_cron_confirmed: bool = False,
                   privacy_disclosure_verified: bool = False):
-    # A configured key and static cron flag are not proof that hourly execution
-    # continues. A process restart also clears the heartbeat and closes intake.
+    # Static flags are not runtime proof. A process restart clears both proofs
+    # and closes intake until the managed sender and existing host cron return.
+    sender_preflight = ComboSenderPreflight()
     cron_heartbeat = ComboCronHeartbeat()
 
     def combo_runtime_blockers() -> list[str]:
@@ -197,6 +208,8 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
             blockers.append("secret_overlay_missing")
         if not combo_sender_confirmed:
             blockers.append("sender_unconfirmed")
+        elif not sender_preflight.fresh():
+            blockers.append("sender_preflight_missing_or_stale")
         if not combo_cron_confirmed:
             blockers.append("cron_unconfigured")
         elif not cron_heartbeat.fresh():
@@ -217,6 +230,8 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                 public_form_enabled = public_form is not None
                 public_form_live = public_form_enabled and not public_form.test_only
                 public_intake_ready = public_form_live and privacy_verified
+                sender_proof = sender_preflight.snapshot()
+                combo_sender_fresh = combo_sender_confirmed and sender_proof["fresh"]
                 cron_proof = cron_heartbeat.snapshot()
                 combo_cron_fresh = combo_cron_confirmed and cron_proof["fresh"]
                 combo_intake_ready = combo_runtime_ready()
@@ -231,8 +246,18 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                                             combo_secret_overlay_configured,
                                         "combo_signature_preflight_enabled":
                                             combo_secret_overlay_configured,
-                                        "combo_sender_confirmed":
+                                        "combo_sender_configured":
                                             combo_sender_confirmed,
+                                        "combo_sender_fresh":
+                                            combo_sender_fresh,
+                                        "combo_sender_confirmed":
+                                            combo_sender_fresh,
+                                        "combo_sender_last_verified_source":
+                                            sender_proof["source"],
+                                        "combo_sender_age_seconds":
+                                            sender_proof["age_seconds"],
+                                        "combo_sender_max_age_seconds":
+                                            sender_proof["max_age_seconds"],
                                         "combo_cron_configured":
                                             combo_cron_confirmed,
                                         "combo_cron_fresh": combo_cron_fresh,
@@ -300,6 +325,8 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                     result = proxy.preflight(self.rfile.read(length),
                                              self.headers.get("X-MSW-Timestamp", ""),
                                              self.headers.get("X-MSW-Signature", ""))
+                    if not sender_preflight.record(result["source"], result["nonce"]):
+                        raise IntakeError("preflight_replay", 409)
                     return self.reply(200, result)
                 except IntakeError as exc:
                     return self.reply(exc.status, {"error": str(exc)})
