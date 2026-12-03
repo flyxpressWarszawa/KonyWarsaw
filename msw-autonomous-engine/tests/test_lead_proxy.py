@@ -250,7 +250,8 @@ class ProxyTest(unittest.TestCase):
         with self.assertRaises(HTTPError) as replayed:
             urlopen(heartbeat_request, timeout=3)
         self.assertEqual(replayed.exception.code, 409)
-        self.assertEqual(json.load(replayed.exception)["error"], "heartbeat_replay")
+        self.assertEqual(json.load(replayed.exception)["error"],
+                         "preflight_sequence_unverified")
         with urlopen(base_url + "/health", timeout=3) as response:
             health_after_replay = json.load(response)
         self.assertTrue(health_after_replay["combo_cron_fresh"])
