@@ -56,8 +56,11 @@ class FormTest(unittest.TestCase):
         return urlencode(values or self.values).encode()
 
     def enable_live(self):
-        self.form.test_only = False
+        gate = PrivacyDisclosureGate(lambda: True)
+        self.assertTrue(gate(force=True))
+        self.form.privacy_gate = gate
         self.form.privacy_disclosure_verified = True
+        self.form.test_only = False
 
     def test_live_form_requires_verified_external_disclosure(self):
         with self.assertRaisesRegex(ValueError, "privacy_disclosure_unverified"):
