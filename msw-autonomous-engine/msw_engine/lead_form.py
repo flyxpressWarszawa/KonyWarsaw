@@ -8,6 +8,7 @@ import json
 import re
 import secrets
 import ssl
+import threading
 import time
 import uuid
 from urllib.error import URLError
@@ -122,6 +123,38 @@ class PrivacyDisclosureVerifier:
         return self.document_is_valid(raw)
 
 
+class PrivacyDisclosureGate:
+    """Cache a disclosure check briefly, then fail closed until it is revalidated."""
+
+    def __init__(self, verify, *, ttl_seconds: int = 300, clock=time.monotonic):
+        if not callable(verify) or not 30 <= ttl_seconds <= 3600 or not callable(clock):
+            raise ValueError("privacy_gate_invalid")
+        self.verify, self.ttl_seconds, self.clock = verify, ttl_seconds, clock
+        self._checked_at = None
+        self._valid = False
+        self._lock = threading.Lock()
+
+    def cached(self) -> bool:
+        now = self.clock()
+        return self._checked_at is not None and 0 <= now - self._checked_at < self.ttl_seconds \
+            and self._valid is True
+
+    def __call__(self, *, force: bool = False) -> bool:
+        if not force and self.cached():
+            return True
+        with self._lock:
+            if not force and self.cached():
+                return True
+            checked_at = self.clock()
+            try:
+                valid = self.verify() is True
+            except Exception:
+                valid = False
+            self._valid = valid
+            self._checked_at = checked_at
+            return valid
+
+
 class TurnstileVerifier:
     def __init__(self, secret: str, hostname: str):
         if len(secret) < 20 or not re.fullmatch(r"[a-z0-9.-]+", hostname):
@@ -152,20 +185,35 @@ class PublicLeadForm:
 
     def __init__(self, proxy, *, source: str, source_secret: str, form_secret: str,
                  site_key: str, privacy_url: str, verify_human, test_only: bool = True,
-                 privacy_disclosure_verified: bool = False):
+                 privacy_disclosure_verified: bool = False, privacy_gate=None):
         if source not in proxy.source_secrets or source_secret != proxy.source_secrets[source] \
                 or len(form_secret) < 32 or not site_key \
                 or not privacy_url.startswith("https://"):
             raise ValueError("public_form_not_configured")
-        if not test_only and privacy_disclosure_verified is not True:
+        if not test_only and (privacy_disclosure_verified is not True or privacy_gate is None
+                              or not callable(getattr(privacy_gate, "cached", None))
+                              or not privacy_gate.cached()):
             raise ValueError("privacy_disclosure_unverified")
         self.proxy, self.source, self.source_secret = proxy, source, source_secret
         self.form_secret, self.site_key, self.privacy_url = form_secret, site_key, privacy_url
         self.verify_human = verify_human
         self.test_only = test_only
         self.privacy_disclosure_verified = privacy_disclosure_verified
+        self.privacy_gate = privacy_gate
+
+    def privacy_disclosure_ready(self, *, refresh: bool = True) -> bool:
+        if self.test_only:
+            return self.privacy_disclosure_verified is True
+        if self.privacy_gate is None:
+            return self.privacy_disclosure_verified is True
+        return self.privacy_gate() if refresh else self.privacy_gate.cached()
+
+    def _require_privacy_disclosure(self):
+        if not self.test_only and not self.privacy_disclosure_ready():
+            raise IntakeError("privacy_disclosure_unverified", 503)
 
     def page(self, *, now: int | None = None) -> str:
+        self._require_privacy_disclosure()
         now = int(time.time()) if now is None else now
         ident = secrets.token_hex(16)
         proof = hmac.new(self.form_secret.encode(), f"{ident}.{now}".encode(), hashlib.sha256).hexdigest()
@@ -192,6 +240,7 @@ class PublicLeadForm:
                 "<script>" + _RETRY_SCRIPT + "</script></html>")
 
     def accept(self, raw: bytes, *, now: int | None = None) -> dict:
+        self._require_privacy_disclosure()
         now = int(time.time()) if now is None else now
         if not raw or len(raw) > 8192:
             raise IntakeError("body_limit", 413)
