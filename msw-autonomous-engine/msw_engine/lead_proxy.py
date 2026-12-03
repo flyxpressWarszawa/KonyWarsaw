@@ -16,7 +16,7 @@ import threading
 import time
 
 from .lead_delivery import BazaSender, DeliveryConflict, DeliveryUnavailable
-from .lead_intake import IntakeError, MAX_BODY, _event
+from .lead_intake import IntakeError, MAX_BODY, SOURCE, _event
 
 PROCESS_BOOT_ID = secrets.token_hex(8)
 PROCESS_BOOT_MONOTONIC = time.monotonic()
@@ -136,7 +136,8 @@ def load_privacy_disclosure(environ, *, verifier_factory=None):
 class LeadProxy:
     def __init__(self, source_secrets: dict[str, str], send):
         if not isinstance(source_secrets, dict) or not source_secrets or any(
-                not isinstance(source, str) or not isinstance(secret, str) or len(secret) < 32
+                not isinstance(source, str) or not SOURCE.fullmatch(source)
+                or not isinstance(secret, str) or len(secret) < 32
                 for source, secret in source_secrets.items()):
             raise ValueError("intake_secrets_invalid")
         self.source_secrets, self.send = source_secrets, send
@@ -164,7 +165,8 @@ class LeadProxy:
             request = json.loads(raw)
             if not isinstance(request, dict) or set(request) != {"schema", "source", "nonce"} \
                     or request["schema"] != "msw.combo-preflight.v1" \
-                    or request["source"] != "mobilny-serwis-warszawa.pl" \
+                    or not isinstance(request["source"], str) \
+                    or not SOURCE.fullmatch(request["source"]) \
                     or not isinstance(request["nonce"], str) \
                     or not re.fullmatch(r"[a-f0-9]{32}", request["nonce"]):
                 raise ValueError("preflight")
@@ -186,7 +188,8 @@ class LeadProxy:
             if not isinstance(request, dict) \
                     or set(request) != {"schema", "source", "nonce", "preflight_nonce"} \
                     or request["schema"] != "msw.combo-cron-heartbeat.v1" \
-                    or request["source"] != "mobilny-serwis-warszawa.pl" \
+                    or not isinstance(request["source"], str) \
+                    or not SOURCE.fullmatch(request["source"]) \
                     or not isinstance(request["nonce"], str) \
                     or not re.fullmatch(r"[a-f0-9]{32}", request["nonce"]) \
                     or not isinstance(request["preflight_nonce"], str) \
