@@ -104,6 +104,8 @@ class ProxyTest(unittest.TestCase):
         self.assertFalse(first["public_form_enabled"])
         self.assertFalse(first["public_form_live"])
         self.assertFalse(first["combo_intake_ready"])
+        self.assertEqual(first["combo_blockers"],
+                         ["sender_unconfirmed", "cron_unconfigured"])
         self.assertFalse(first["customer_traffic_enabled"])
         self.assertIsNone(first["combo_cron_last_verified_source"])
         self.assertIsNone(first["combo_cron_age_seconds"])
@@ -183,6 +185,7 @@ class ProxyTest(unittest.TestCase):
         self.assertLessEqual(health["combo_cron_age_seconds"], 1)
         self.assertEqual(health["combo_cron_max_age_seconds"], 5400)
         self.assertTrue(health["combo_intake_ready"])
+        self.assertEqual(health["combo_blockers"], [])
         self.assertEqual(self.calls, [])
 
         with self.assertRaises(HTTPError) as replayed:
