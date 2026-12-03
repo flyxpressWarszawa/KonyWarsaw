@@ -243,17 +243,23 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                 if public_form is not None else bool(privacy_disclosure_verified))
 
     def combo_runtime_blockers() -> list[str]:
+        sender_proof = sender_preflight.snapshot()
+        cron_proof = cron_heartbeat.snapshot()
         blockers = []
         if not combo_secret_overlay_configured:
             blockers.append("secret_overlay_missing")
         if not combo_sender_confirmed:
             blockers.append("sender_unconfirmed")
-        elif not sender_preflight.fresh():
+        elif not sender_proof["fresh"]:
             blockers.append("sender_preflight_missing_or_stale")
         if not combo_cron_confirmed:
             blockers.append("cron_unconfigured")
-        elif not cron_heartbeat.fresh():
+        elif not cron_proof["fresh"]:
             blockers.append("heartbeat_missing_or_stale")
+        if (combo_sender_confirmed and combo_cron_confirmed
+                and sender_proof["fresh"] and cron_proof["fresh"]
+                and sender_proof["source"] != cron_proof["source"]):
+            blockers.append("proof_source_mismatch")
         if not privacy_ready():
             blockers.append("privacy_disclosure_unverified")
         return blockers
@@ -283,7 +289,9 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                 combo_sender_fresh = combo_sender_confirmed and sender_proof["fresh"]
                 cron_proof = cron_heartbeat.snapshot()
                 combo_cron_fresh = combo_cron_confirmed and cron_proof["fresh"]
-                combo_intake_ready = combo_runtime_ready()
+                combo_attested = combo_attested_source()
+                combo_blockers = combo_runtime_blockers()
+                combo_intake_ready = not combo_blockers and combo_attested is not None
                 uptime = round(time.monotonic() - PROCESS_BOOT_MONOTONIC, 2)
                 return self.reply(200, {"state": "ready",
                                         "customer_traffic_enabled": public_intake_ready
@@ -318,8 +326,9 @@ def create_server(proxy: LeadProxy, port: int, *, host: str = "0.0.0.0", public_
                                             cron_proof["age_seconds"],
                                         "combo_cron_max_age_seconds":
                                             cron_proof["max_age_seconds"],
+                                        "combo_attested_source": combo_attested,
                                         "combo_intake_ready": combo_intake_ready,
-                                        "combo_blockers": combo_runtime_blockers(),
+                                        "combo_blockers": combo_blockers,
                                         "privacy_disclosure_verified":
                                             privacy_verified,
                                         "cold_start_window": uptime < 30,
