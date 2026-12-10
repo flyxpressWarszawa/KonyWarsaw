@@ -105,7 +105,7 @@ PORTALS = {
     'Poinformuj o suchych roślinach, drewnianych zabudowach, szkle i ruchu osób. Ustal, kto ma prawo wyłączyć urządzenie, udostępnić pomieszczenie albo zamknąć przejście. Potrzebę zasilania uzgadniamy przed przyjazdem.',
     'Nie demontuj samodzielnie instalacji i nie osłaniaj stanowiska przypadkowymi łatwopalnymi materiałami. Ostateczne zabezpieczenie miejsca ustala wykonujący pracę po oględzinach.',
     'W MSW planujemy także ochronę powłok, dojście do obu stron spoiny i możliwość kontroli miejsca po pracy. Dobra organizacja ogranicza przerwy oraz dodatkowe przemieszczanie elementów.'),
-   ('korozja-czy-peknięcie','Korozja czy pęknięta spoina — kiedy wymienić fragment','Nowa spoina potrzebuje materiału, do którego można ją prawidłowo połączyć. Jeśli profil jest przerdzewiały na wylot, problemem bywa cały jego odcinek.',
+   ('korozja-czy-pekniecie','Korozja czy pęknięta spoina — kiedy wymienić fragment','Nowa spoina potrzebuje materiału, do którego można ją prawidłowo połączyć. Jeśli profil jest przerdzewiały na wylot, problemem bywa cały jego odcinek.',
     'Oceń wyłącznie z bezpiecznej odległości widoczne ubytki, rozwarstwienia i deformacje. Zanotuj miejsca, gdzie zbiera się woda. Farba może zasłaniać osłabienie, więc fotografia nie pozwala określić grubości pozostałej ścianki.',
     'Nie uderzaj w element przenoszący obciążenie, aby sprawdzać jego wytrzymałość. Ogranicz używanie uszkodzonego wyposażenia i przekaż informację o ryzyku pozostałym użytkownikom.',
     'MSW porówna naprawę miejscową z wymianą fragmentu i odtworzeniem ochrony antykorozyjnej. Uzgodniony zakres powinien obejmować przyczynę uszkodzenia, nie wyłącznie jego widoczny ślad.')],
