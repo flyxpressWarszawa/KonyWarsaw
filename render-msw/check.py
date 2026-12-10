@@ -19,7 +19,11 @@ errors=[];results=[];titles=set()
 for key,p in PORTALS.items():
  out=ROOT/'public'/key;m=json.loads((out/'content-manifest.json').read_text());origin=m['origin']
  locs=[x.text for x in ET.parse(out/'sitemap.xml').findall('.//{*}loc')]
- assert len(locs)==17 and len(set(locs))==17
+ expected=249 if key=='elektryk' else 17
+ assert len(locs)==expected and len(set(locs))==expected
+ if key=='elektryk':
+  assert sum(p['path'].startswith('/warszawa/') and p['path']!='/warszawa/' for p in m['pages'])==18
+  assert sum(p['path'].startswith('/okolice-warszawy/') and p['path']!='/okolice-warszawy/' for p in m['pages'])==200
  assert (out/'robots.txt').read_text().endswith(origin+'/sitemap.xml\n')
  for page in m['pages']:
   path=page['path'];f=out/path.lstrip('/')/'index.html';s=f.read_text();d=Document();d.feed(s)

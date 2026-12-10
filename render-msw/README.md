@@ -1,6 +1,6 @@
 # Pięć portali Mobilnego Serwisu Warszawa na Render
 
-Każdy portal ma 17 stron z odrębnymi opisami usług i poradnikami. Jeden centralny formularz MSW, czerwony pasek, telefon wyłącznie w Kontakt, bez fikcyjnych opinii i realizacji. Pięć nowych ilustracji fotograficznych wygenerowano do tej paczki; nie są dokumentacją prac firmy.
+Portal elektryczny ma 249 stron: 18 dzielnic Warszawy, 200 samodzielnych miejscowości, 11 usług, 10 poradników, 2 katalogi i 8 stron głównych/informacyjnych. Pozostałe cztery portale mają po 17 stron. Jeden centralny formularz MSW, czerwony pasek, telefon wyłącznie w Kontakt, bez fikcyjnych opinii i realizacji. Pięć nowych ilustracji fotograficznych wygenerowano do tej paczki; nie są dokumentacją prac firmy.
 
 Budowanie bez zależności: `python3 render-msw/build.py slusarz` (analogicznie spawacz, elektryk, mechanik, maszyny).
 
@@ -11,3 +11,14 @@ Statyczne witryny korzystają z istniejącego repozytorium i osobnej gałęzi `m
 Przed publikacją: `python3 render-msw/check.py`. Kontrola sprawdza kanoniczne URL, mapy, linki, pojedynczy centralny skrypt, numer tylko w Kontakt, dane strukturalne i podstawowe rozróżnienie treści.
 
 Publikacja, zgłoszenie mapy i indeksacja to odrębne stany. Nie uznawać witryny za zindeksowaną bez wyniku Google.
+
+
+## Rozbudowa elektryczna — 11 grudnia 2026
+
+`electric_content.py` zawiera opisy 6 nowych usług i 6 poradników. `electric_locations.py` buduje lokalne strony z geograficznym szkicem, sąsiednimi lokalizacjami, obszarami MSI i planerem zgłoszenia, który nie zapisuje danych na serwerze. Otworzenie WhatsApp przygotowuje treść; nie wysyła jej automatycznie. Lokalizacje to obszar dojazdu, nie oddziały MSW.
+
+`locations.json`: 18 dzielnic i 200 miejscowości (35 miast, 165 wsi; 49 gmin), dane PRNG/GUGiK i MSI/ZDM. Zbiór wyklucza części miast i wsi jako osobne miejscowości; powtarzające się nazwy rozstrzyga gminą i położeniem. Odległości są w linii prostej od jawnego punktu w centrum Warszawy; nie są trasami, kosztami ani czasem dojazdu. GML źródłowy pobrano z WFS podanego w metadanych zbioru; SHA-256 źródła jest zapisane w JSON. `import_locations.py` odtwarza wybór z tego GML i odczytów stron ZDM. Build używa wyłącznie zamrożonego JSON, bez pobierania danych.
+
+Bramki publikacji: pełne 18+200 lokalizacji, istniejące identyfikatory źródłowe, nazwy gmin/powiatów, współrzędne, właściwe typy miejscowości, osobny adres kanoniczny, brak uszkodzonych linków, schemat Service bez fikcyjnego adresu firmy, działający planer i czytelność na telefonie. Nie tworzymy 6×218 kopii fraz usługowych: każda lokalizacja ma jedną stronę obejmującą ofertę i odsyłacze do pełnych opisów usług.
+
+Weryfikacja wdrożenia obejmuje kontrolę liczby URL w sitemap, HTTP, indeksowalności i zachowania katalogu/planera. Monitorowanie indeksacji odbywa się w istniejącej usłudze GSC; pozytywne zgłoszenie mapy nie stanowi dowodu zindeksowania każdego URL. Powrót: przywrócenie poprzedniego commitu na tej izolowanej gałęzi przez nowy commit, bez force push.
