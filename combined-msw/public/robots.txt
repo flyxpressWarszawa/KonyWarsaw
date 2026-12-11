@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://msw-spawacz-slusarz-warszawa.onrender.com/sitemap.xml
