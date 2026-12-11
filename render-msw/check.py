@@ -1,5 +1,5 @@
 """Validate the publishable output, including integrations and SEO contracts."""
-import json,re,sys
+import json,re,sys,os
 from pathlib import Path
 from html.parser import HTMLParser
 from urllib.parse import urlparse,unquote
@@ -17,11 +17,11 @@ class Document(HTMLParser):
   if t=='script':self._json=False
 errors=[];results=[];titles=set()
 for key,p in PORTALS.items():
- out=ROOT/'public'/key;m=json.loads((out/'content-manifest.json').read_text());origin=m['origin']
+ out=Path(os.environ.get('MSW_BUILD_ROOT',str(ROOT/'public')))/key;m=json.loads((out/'content-manifest.json').read_text());origin=m['origin']
  locs=[x.text for x in ET.parse(out/'sitemap.xml').findall('.//{*}loc')]
- expected=249 if key=='elektryk' else 17
+ expected=249 if key in ['elektryk','spawacz','slusarz'] else 17
  assert len(locs)==expected and len(set(locs))==expected
- if key=='elektryk':
+ if key in ['elektryk','spawacz','slusarz']:
   assert sum(p['path'].startswith('/warszawa/') and p['path']!='/warszawa/' for p in m['pages'])==18
   assert sum(p['path'].startswith('/okolice-warszawy/') and p['path']!='/okolice-warszawy/' for p in m['pages'])==200
  assert (out/'robots.txt').read_text().endswith(origin+'/sitemap.xml\n')

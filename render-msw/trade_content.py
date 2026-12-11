@@ -1,0 +1,207 @@
+"""Authored MSW welding and locksmith expansion. No invented branches or jobs."""
+from copy import deepcopy
+
+WELD_SERVICES=[
+ ('naprawa-zawiasow-i-uchwytow','Spawanie zawiasów, uchwytów i mocowań',
+  'Pęknięte ucho, wyrwany uchwyt albo zawias wymagają oceny także poza samą spoiną. Ustalamy, jakie siły działały na połączenie i czy pozostały materiał nadaje się do naprawy.',
+  'Oglądamy całe mocowanie, współpracujące elementy i ślady odkształcenia. Rozróżniamy uszkodzenie po uderzeniu, stopniowe zużycie oraz korozję przy połączeniu. Ważne są grubość materiału, dostęp z obu stron i możliwość podparcia części przed pracą. Zdjęcie zbliżenia nie pokazuje wszystkich tych warunków.',
+  'Przed spawaniem uzgadniamy odłączenie urządzenia, unieruchomienie ruchomych części i przygotowanie stanowiska. Zakres może objąć odtworzenie mocowania albo wymianę fragmentu. Po naprawie sprawdzamy współpracę z drugą częścią mechanizmu; samo przyłączenie uchwytu nie potwierdza prawidłowej pracy całego urządzenia.',
+  'Prześlij widok całego elementu, uszkodzenia i drugiego punktu podparcia. Podaj zastosowanie, orientacyjny wymiar, wcześniejsze naprawy oraz informację, czy część można zdemontować. Nie poruszaj luźnym elementem do wykonania zdjęcia.',
+  'Zaczepy transportowe, punkty podnoszenia i elementy urządzeń zabezpieczających wymagają osobnego rozpoznania dokumentacji. Nie przyjmujemy na podstawie zdjęcia, że naprawione mocowanie zachowa dowolny udźwig. Uszkodzoną część wyłącz z użytkowania do czasu oceny.'),
+ ('spawanie-aluminium','Naprawy spawalnicze elementów aluminiowych',
+  'Przyjmujemy zgłoszenia dotyczące wybranych elementów aluminiowych. Możliwość naprawy potwierdzamy po rozpoznaniu materiału, funkcji części i dostępności miejsca połączenia.',
+  'Ustalamy oznaczenie materiału, sposób wykonania elementu, grubość oraz historię uszkodzenia. Odlew i profil mogą wymagać innego podejścia. Wygląd lub niewielki ciężar nie wystarczają do potwierdzenia stopu. Ważne są także powłoki, zanieczyszczenia i wcześniejsze próby naprawy.',
+  'Najpierw oceniamy zasadność naprawy oraz możliwość przygotowania i zamocowania części. Omawiamy ryzyko odkształcenia, widoczność miejsca łączenia i potrzebny demontaż. Jeśli warunków nie można zapewnić na posesji, ustalamy wykonanie poza miejscem montażu lub inne rozwiązanie przed potwierdzeniem zlecenia.',
+  'Dodaj zdjęcia całej części i pęknięcia oraz oznaczenie z dokumentacji, jeżeli je masz. Napisz, czy element przenosi obciążenie, pracuje na zewnątrz albo jest częścią maszyny. Nie czyść go agresywnie i nie usuwaj oznaczeń wyłącznie na potrzeby zapytania.',
+  'Nie każdy stop i nie każda część nadają się do naprawy spawalniczej. Elementy bezpieczeństwa pojazdów, układów ciśnieniowych i konstrukcji wymagają odrębnej kwalifikacji. Wstępne zgłoszenie nie jest potwierdzeniem zachowania pierwotnych parametrów materiału.'),
+ ('naprawa-schodow-metalowych','Naprawa metalowych schodów i podestów',
+  'Zajmujemy się wybranymi uszkodzeniami metalowych stopni, połączeń i elementów podestu. Zakres ustalamy po rozróżnieniu naprawy wyposażenia od problemu całej konstrukcji.',
+  'Oglądamy miejsce pęknięcia, mocowanie do podłoża, korozję i odkształcenia. Sprawdzamy dostępność dokumentacji oraz możliwość zamknięcia przejścia. Ruch stopnia może wynikać z uszkodzenia połączenia, kotwy lub podłoża; spawanie nie usuwa automatycznie każdej z tych przyczyn.',
+  'Uzgadniamy zabezpieczenie strefy, przygotowanie części i ewentualny demontaż. Przy elementach wpływających na bezpieczeństwo użytkowników potrzebne mogą być dodatkowe oględziny i decyzja osoby odpowiedzialnej za ocenę konstrukcji. Wykończenie powłoki oraz ponowne dopuszczenie przejścia omawiamy jako konkretne etapy.',
+  'Pokaż cały bieg schodów lub podest, uszkodzenie i miejsca podparcia. Podaj przeznaczenie obiektu, dostępne rysunki i możliwość wyłączenia strefy z ruchu. Zdjęcia wykonaj z bezpiecznego miejsca, bez wchodzenia na uszkodzony stopień.',
+  'Nie używaj niestabilnych schodów i nie sprawdzaj ich nośności ciężarem ciała. Zlecenie naprawy spoiny nie jest ekspertyzą konstrukcyjną. Jeśli uszkodzenie obejmuje podparcie lub większy obszar korozji, zakres wymaga odpowiedniej oceny przed pracą.'),
+ ('naprawa-konstrukcji-meblowych','Naprawa metalowych podstaw i ram mebli',
+  'Pomagamy przy stalowych podstawach stołów, ramach siedzisk i metalowych stelażach wyposażenia. Uzgadniamy zarówno sprawność, jak i oczekiwany wygląd miejsca naprawy.',
+  'Sprawdzamy przyczynę luzu lub pęknięcia, stan sąsiednich połączeń i sposób rozłożenia obciążenia. Rozpoznajemy materiał, przekrój, powłokę i możliwość oddzielenia drewna, szkła lub tapicerki. Przy meblu designerskim potrzebna bywa także dokumentacja producenta lub informacja o wcześniejszych przeróbkach.',
+  'Przed pracą ustalamy demontaż wrażliwych części i miejsce wykonania. Omawiamy widoczność spoiny, szlifowanie i odtworzenie powłoki. W kolorze proszkowym albo dekoracyjnej fakturze punktowe wykończenie może różnić się od reszty mebla. Zakres estetyczny zapisujemy przed przyjęciem naprawy.',
+  'Prześlij zdjęcie całego mebla i wszystkich narożników podstawy. Dodaj wymiary, przewidywane obciążenie oraz informację, czy blat lub siedzisko dają się oddzielić. Nie korzystaj z uszkodzonego siedziska i nie odwracaj sam ciężkiego stołu do zdjęcia.',
+  'Naprawa nie oznacza zwiększenia deklarowanego udźwigu mebla. Cienkie lub mocno osłabione profile mogą wymagać wymiany odcinka. Wyposażenie specjalistyczne oraz elementy podlegające wymaganiom producenta kwalifikujemy oddzielnie.'),
+ ('spawanie-inox-gastronomia','Naprawy wyposażenia inox w gastronomii',
+  'Przyjmujemy zgłoszenia pękniętych spoin, uchwytów i mocowań w wybranym wyposażeniu gastronomicznym ze stali nierdzewnej. Zakres dopasowujemy do funkcji elementu oraz warunków użytkowania.',
+  'Ustalamy materiał, grubość, rodzaj uszkodzenia i wymaganą jakość powierzchni. Rozróżniamy wyposażenie zaplecza od części mającej kontakt z żywnością lub cieczą. Sprawdzamy możliwość wyłączenia stanowiska, demontażu i późniejszego czyszczenia. Samo określenie inox nie opisuje wszystkich właściwości części.',
+  'Omawiamy przygotowanie miejsca, ochronę otoczenia, sposób obróbki i oczekiwany efekt. Po wykonaniu sprawdzamy uzgodniony zakres; ewentualna ocena szczelności, przydatności do procesu lub zgodności urządzenia wymaga osobnego ustalenia. W lokalu pracującym planujemy czas dostępu z osobą odpowiedzialną za zaplecze.',
+  'Pokaż cały stół, półkę lub urządzenie, miejsce pęknięcia i dostępną tabliczkę. Podaj zastosowanie, możliwość demontażu oraz godziny wyłączenia z pracy. Zaznacz kontakt z żywnością i wymagania dotyczące czyszczenia, zamiast zakładać standardowe wykończenie.',
+  'Nie obiecujemy odtworzenia parametrów każdego urządzenia ani oceny higienicznej na podstawie zdjęcia. Zbiorniki, układy ciśnieniowe i specjalistyczne urządzenia procesowe wymagają odrębnego rozpoznania oraz właściwych uzgodnień.'),
+ ('spawanie-i-wymiana-profili','Wymiana skorodowanych profili i naprawa połączeń',
+  'Gdy korozja obejmuje większy fragment, porównujemy naprawę miejscową z wymianą odcinka profilu. Celem jest usunięcie przyczyny ponownego pękania, a nie zakrycie widocznego ubytku.',
+  'Oceniamy zasięg korozji, sposób zamocowania i dostęp do zdrowego materiału. Sprawdzamy, gdzie może zatrzymywać się woda i czy uszkodzenie występuje także przy innych połączeniach. Fotografia pomaga zaplanować oględziny, ale nie określa grubości pozostałej ścianki ani stanu wnętrza zamkniętego profilu.',
+  'Uzgadniamy potrzebny demontaż, wymianę fragmentu, sposób połączenia i odtworzenie ochrony powierzchni. Jeśli część jest cynkowana lub malowana proszkowo, omawiamy możliwą różnicę wyglądu po naprawie. Przy elementach przenoszących obciążenia zakres wymaga odpowiedniej oceny, zanim zostanie podjęta decyzja o wzmocnieniu.',
+  'Dołącz zdjęcie całego elementu, ubytków i sąsiednich mocowań. Podaj orientacyjne wymiary oraz informację o powłoce. Nie skuwaj rdzy z podpartego lub obciążonego elementu na potrzeby zdjęcia; może to zmienić jego stateczność.',
+  'Nowa spoina nie przywraca automatycznie właściwości całego skorodowanego elementu. Czasem potrzebna jest wymiana większej części albo rozwiązanie uzgodnione z projektantem. Decyzję podejmujemy po rozpoznaniu, bez obiecywania naprawy dowolnego ubytku.')
+]
+
+LOCK_SERVICES=[
+ ('zamki-wielopunktowe','Naprawa i wymiana zamków wielopunktowych',
+  'Zamek wielopunktowy wymaga współpracy listwy, przekładni, rygli i zaczepów. Rozpoznajemy objaw przed doborem części, aby nie wymieniać całego mechanizmu bez ustalenia przyczyny.',
+  'Sprawdzamy zachowanie klucza i klamki, położenie skrzydła oraz widoczne oznaczenia mechanizmu. Ważne jest, czy opór występuje także przy otwartych drzwiach i czy pojawił się po zmianie ustawienia skrzydła. Zgodność oceniamy dla konkretnego modelu, wymiarów i wymaganych funkcji drzwi.',
+  'Rozdzielamy regulację drzwi, naprawę okucia i wymianę przekładni lub listwy. Po uzgodnionym montażu sprawdzamy ryglowanie, powrót klamki i współpracę wszystkich punktów z ościeżnicą. Jeśli część została wycofana, przedstawiamy możliwe rozwiązanie dopiero po sprawdzeniu dostępności i zgodności zamiennika.',
+  'Prześlij widok całych drzwi i oznaczenia na widocznym czole zamka, jeżeli można je sfotografować bez demontażu. Opisz oddzielnie pracę klamki i klucza. Nie używaj siły do kolejnych prób i nie przesyłaj fotografii nacięć klucza.',
+  'Podobny wygląd listwy nie gwarantuje zamienności. W drzwiach o funkcjach ochronnych potrzebne jest zachowanie wymagań całego zestawu. Usterka geometrii skrzydła może wymagać osobnej naprawy także po wymianie mechanizmu.'),
+ ('zamki-do-furtek-i-bram','Zamki, zaczepy i klamki w furtkach',
+  'Naprawiamy mechaniczne elementy zamykania furtek oraz wybranych wejść bramowych. Ustalamy, czy problem leży w zamku, zaczepie, zawiasie lub ustawieniu skrzydła.',
+  'Oglądamy sposób osadzenia zamka, pracę klamki, luz zawiasów i położenie zaczepu. Uwzględniamy warunki zewnętrzne oraz istniejący elektrozaczep, jeśli jest częścią systemu. Gdy problem obejmuje metalowe mocowanie, rozdzielamy pracę ślusarską i ewentualną naprawę spawalniczą.',
+  'Dobieramy zgodne okucie i uzgadniamy potrzebną regulację. Po pracy sprawdzamy zamykanie z obu stron i zwolnienie wejścia w uzgodniony sposób. Jeśli furtka jest obsługiwana domofonem, określamy, czy potrzebne jest dodatkowe sprawdzenie zasilania lub sterowania przez właściwego wykonawcę.',
+  'Pokaż całą furtkę, słupek, klamkę i widoczne oznaczenie zamka. Napisz, czy problem zmienia się po deszczu, przy dociskaniu albo po uruchomieniu domofonu. Zapisz, kiedy wystąpił; nie odsłaniaj połączeń elektrycznych do wykonania fotografii.',
+  'Sam nowy zamek nie usuwa skrzywienia słupka ani opadającego skrzydła. Praca przy wejściu wspólnym wymaga uzgodnienia z zarządcą. Nie podłączamy przypadkowego elementu elektrycznego bez potwierdzenia zgodności i warunków zasilania.'),
+ ('zamki-elektroniczne','Dobór i montaż zamków elektronicznych',
+  'Łączymy ocenę mechaniczną drzwi z doborem elektronicznego zamknięcia. Rozwiązanie ustalamy dla właściciela lub upoważnionego zarządcy, zgodnie ze sposobem korzystania z wejścia.',
+  'Sprawdzamy typ drzwi, wkładkę, okucie, pracę skrzydła i wymagania konkretnego urządzenia. Pytamy o obsługę gości, dostęp bez telefonu i liczbę użytkowników. Jeżeli drzwi trzeba podnosić lub mocno dociskać, najpierw potrzebna jest ocena mechaniki; elektronika nie powinna maskować jej usterki.',
+  'Uzgadniamy montaż, potrzebne zmiany okuć i zakres konfiguracji. Konta właścicielskie pozostają pod kontrolą klienta. Przy odbiorze przechodzimy przez zamykanie i otwieranie z obu stron oraz procedurę producenta przy utracie zasilania. Dodatkowe integracje i zasilanie przewodowe kwalifikujemy oddzielnie.',
+  'Dołącz zdjęcia całych drzwi, okucia i oznaczenia obecnego zamka. Napisz, kto będzie korzystać z wejścia i czy urządzenie jest już kupione. Nie przesyłaj kodów, haseł, kopii kluczy ani dokumentów tożsamości w zwykłym zgłoszeniu.',
+  'Nie każdy model pasuje do każdych drzwi lub systemu obiektowego. Drzwi przeciwpożarowe, ewakuacyjne i wejścia wspólne wymagają właściwych uzgodnień. Montaż urządzenia nie stanowi sam w sobie potwierdzenia klasy zabezpieczenia całego wejścia.'),
+ ('drzwi-aluminiowe-i-pcv','Regulacja okuć drzwi aluminiowych i PVC',
+  'Pomagamy przy oporze zamykania, opadającej klamce i niepełnym ryglowaniu drzwi profilowych. Rozpoznajemy współpracę skrzydła, zawiasów i zamka przed wyborem naprawy.',
+  'Sprawdzamy szczeliny, ślady tarcia i stan dostępnych mocowań. Ustalamy producenta okuć oraz to, czy problem pojawił się po montażu, remoncie lub zmianie uszczelek. Oględziny pozwalają odróżnić potrzebę regulacji od zużycia elementu albo odkształcenia wymagającego innej pracy.',
+  'Regulację prowadzimy w zakresie przewidzianym dla danego systemu. Po zmianie sprawdzamy pracę klamki, zapadki i rygli. W wejściu z samozamykaczem lub elektrozaczepem oceniamy również ich współpracę. Wymianę zawiasu, zamka lub odtworzenie mocowania uzgadniamy jako osobne elementy zlecenia.',
+  'Prześlij widok całych drzwi od obu dostępnych stron oraz miejsce ocierania. Dodaj oznaczenie okucia z dokumentacji i opisz, czy skrzydło wymaga unoszenia lub dociskania. Nie rozkręcaj zawiasów i nie zdejmuj ciężkiego skrzydła do zdjęcia.',
+  'Nie każdy problem można usunąć samą regulacją. Przy pęknięciu profilu, uszkodzeniu ościeżnicy lub szczególnych funkcjach drzwi potrzebna jest odrębna kwalifikacja. Przypadkowe rozwiercanie zaczepów może pogorszyć współpracę elementów.'),
+ ('zabezpieczenie-drzwi-po-uszkodzeniu','Naprawa i zabezpieczenie drzwi po uszkodzeniu',
+  'Przyjmujemy zgłoszenia uszkodzonego zamka, okucia lub ościeżnicy. Najpierw ustalamy, jak przywrócić kontrolę nad zamykaniem i jaki zakres docelowej naprawy jest potrzebny.',
+  'Oglądamy skutki zdarzenia, położenie skrzydła, stan mocowań i możliwość pełnego ryglowania. Rozdzielamy wymianę zużytego elementu od naprawy materiału drzwi. Przy zdarzeniu wymagającym dokumentacji warto najpierw ustalić z odpowiednimi podmiotami, jakie informacje i ślady powinny zostać zachowane.',
+  'Przed rozpoczęciem uzgadniamy zakres doraźny i docelowy. W razie potrzeby przedstawiamy kolejność: odzyskanie możliwości zamknięcia, dobór części i naprawa uszkodzonego wejścia. Nie opisujemy zabezpieczenia tymczasowego jako odtworzenia wszystkich parametrów pierwotnych drzwi.',
+  'Podaj, czy drzwi można zamknąć, czy lokal pozostaje dostępny i kto jest upoważniony do zaakceptowania prac. Dołącz zdjęcie całości oraz widocznych uszkodzeń. Jeżeli zachodzi bezpośrednie zagrożenie dla osób, w pierwszej kolejności skontaktuj się ze służbami.',
+  'Naprawa zamka nie usuwa automatycznie osłabienia ościeżnicy lub skrzydła. Możliwość przywrócenia funkcji oceniamy po oględzinach. Nie deklarujemy odtworzenia klasy odporności lub warunków gwarancji bez właściwej dokumentacji.'),
+ ('serwis-wejsc-wspolnych','Serwis zamków i okuć wejść wspólnych',
+  'Obsługujemy uzgodnione naprawy zamków, klamek, zawiasów i samozamykaczy w wejściach zarządzanych. Zakres potwierdzamy z osobą odpowiedzialną za budynek oraz dostęp użytkowników.',
+  'Rozpoznajemy, które funkcje wejścia są mechaniczne, a które zależą od domofonu lub kontroli dostępu. Sprawdzamy objaw, oznaczenia urządzeń i historię usterek. Drzwi niedomykające się mogą wymagać oceny zawiasów, ustawienia skrzydła, zamka lub samozamykacza, zamiast wymiany jednego przypadkowego elementu.',
+  'Ustalamy czas udostępnienia wejścia, osobę odbierającą pracę i sposób zapewnienia przejścia podczas naprawy. Po wykonaniu sprawdzamy uzgodnione funkcje z zarządcą. Uprawnienia do korzystania z budynku i zasady wydawania kluczy pozostają w gestii upoważnionych osób, nie przypadkowego zgłaszającego.',
+  'Przygotuj zdjęcia całego wejścia i oznaczeń okuć, opis częstotliwości problemu oraz kontakt do zarządcy. Poinformuj o szczególnej funkcji drzwi, działającym systemie dostępu i wymaganej dokumentacji. Nie przesyłaj list użytkowników ani kodów wejściowych do wstępnej wyceny.',
+  'W drzwiach ewakuacyjnych i przeciwpożarowych nie dobieramy zamienników wyłącznie na podstawie wymiaru. Prace przy sterowaniu, instalacji wspólnej lub systemie obiektowym mogą wymagać osobnego uzgodnienia i udziału właściwego serwisu.')
+]
+
+WELD_GUIDES=[
+ ('urwany-uchwyt-co-opisac','Urwany uchwyt lub zawias: informacje dla spawacza',
+  'Opis samego pęknięcia warto uzupełnić o funkcję mocowania. Innej oceny wymaga uchwyt osłony, a innej punkt przenoszący ciężar.',
+  'Zapisz, do czego służy część, jak powstało uszkodzenie i czy wcześniej była naprawiana. Zrób zdjęcie całości, połączenia i sąsiedniego mocowania. Podaj dokumentowany ciężar lub warunki pracy, jeśli są znane, bez zgadywania udźwigu.',
+  'Nie podnoś elementu za uszkodzony uchwyt i nie obciążaj go do próby. Nie wyjmuj podpór ani zabezpieczeń, żeby poprawić kadr. Jeśli część może się przemieścić, najpierw odsuń użytkowników od strefy.',
+  'MSW ustali możliwość naprawy, potrzebne podparcie i zakres połączenia. Punkty podnoszenia i części bezpieczeństwa wymagają osobnego rozpoznania. Przy odbiorze ważne są nie tylko wygląd spoiny, ale również funkcja mocowania i uzgodnione warunki dalszego używania.'),
+ ('aluminium-przed-naprawa','Aluminium przed naprawą: oznaczenie i zastosowanie',
+  'Słowo aluminium nie wystarcza do ustalenia sposobu naprawy. Pomagają dokumentacja części, jej przeznaczenie i informacja o poprzednich uszkodzeniach.',
+  'Przygotuj zdjęcie całego elementu, pęknięcia i widocznego oznaczenia. Podaj, czy to profil, blacha czy odlew, jeżeli wynika to z dokumentacji. Zapisz zastosowanie oraz możliwość demontażu. Jeśli nie znasz materiału, pozostaw go do rozpoznania.',
+  'Nie szlifuj oznaczeń i nie wykonuj samodzielnych prób grzania. Nie używaj uszkodzonej części przenoszącej obciążenie. Zdjęcie nie pozwala potwierdzić stopu i pierwotnych parametrów mechanicznych.',
+  'MSW oceni zasadność spawania i potrzebne warunki przygotowania. Omawiamy widoczność połączenia, możliwość odkształcenia i miejsce wykonania. Przy częściach specjalistycznych potrzebne mogą być wymagania producenta i odrębny sposób odbioru.'),
+ ('schody-metalowe-zgloszenie','Luźny stopień lub pęknięty podest: zgłoszenie do oceny',
+  'Przy elemencie służącym do przechodzenia najpierw trzeba ograniczyć dostęp do zagrożenia. Fotografia jest przygotowaniem do oceny, nie potwierdzeniem nośności.',
+  'Z bezpiecznego miejsca pokaż cały bieg, uszkodzenie i podparcia. Zapisz, kiedy pojawił się ruch, czy występuje korozja oraz czy dostępna jest dokumentacja. Poinformuj, czy schody są jedynym dojściem i kto może zamknąć strefę.',
+  'Nie testuj stopnia własnym ciężarem, nie wchodź pod luźny fragment i nie zdejmuj mocowań. Jeśli uszkodzenie może zagrażać ludziom, zabezpieczenie miejsca i właściwa pomoc mają pierwszeństwo przed zwykłą wyceną.',
+  'MSW rozróżni naprawę połączenia, kotwy i problem konstrukcyjny wymagający dodatkowej oceny. Przed pracą ustalamy podparcie, dostęp i sposób odbioru. Zakres spawania nie zastępuje ekspertyzy całych schodów.'),
+ ('mebel-metalowy-przed-spawaniem','Metalowa podstawa mebla: przygotowanie do naprawy',
+  'Przy meblu liczy się zarówno stabilność, jak i wykończenie. Zgłoszenie powinno pokazać cały stelaż i materiały znajdujące się obok miejsca naprawy.',
+  'Zrób zdjęcia podstawy i narożników z poziomu dostępnego bez ryzykownego podnoszenia. Podaj wymiary oraz rodzaj blatu, tapicerki lub szkła. Zapisz oczekiwany kolor i to, czy mebel można bezpiecznie rozdzielić na części.',
+  'Nie siadaj na uszkodzonym siedzisku i nie odwracaj sam ciężkiego stołu. Nie próbuj zasłaniać tapicerki przypadkową tkaniną na czas spawania. Sposób ochrony i przygotowania ustala wykonawca po rozpoznaniu.',
+  'Uzgodnij z MSW demontaż, wykończenie i miejsce wykonania. Punktowa naprawa może różnić się od istniejącej powłoki. Przy odbiorze sprawdzamy uzgodnione połączenie i stabilność w zakresie zlecenia, bez deklarowania nowego udźwigu.'),
+ ('inox-gastronomia-odbior','Wyposażenie inox: zakres naprawy i odbioru',
+  'Naprawa uchwytu, połączenia półki i części stykającej się z produktem to różne zadania. Funkcja wyposażenia powinna być znana przed rozpoczęciem pracy.',
+  'Podaj zastosowanie, oznaczenie materiału z dokumentacji i wymagane wykończenie. Pokaż cały element oraz uszkodzenie. Zaznacz kontakt z żywnością, cieczą i środkami czyszczącymi oraz możliwość wyłączenia stanowiska.',
+  'Nie pozostawiaj czynnego stanowiska produkcyjnego w obszarze prac. Nie traktuj tymczasowego zakrycia uszkodzenia jako oceny przydatności do kontaktu z produktem. Wymagania dotyczące użytkowania ustal z odpowiedzialną osobą w lokalu.',
+  'W ofercie MSW rozdzieli naprawę mechaniczną, obróbkę powierzchni i ewentualne dodatkowe sprawdzenia. Ustal sposób czyszczenia po pracy i wymagany odbiór. Nie zakładaj automatycznej oceny szczelności albo zgodności całego urządzenia.'),
+ ('profil-rdzewieje-kiedy-wymiana','Skorodowany profil: naprawa miejscowa czy nowy odcinek',
+  'Przy rozległej korozji warto porównać koszt powtarzanych napraw z wymianą fragmentu. Widoczny ubytek może być mniejszy niż rzeczywisty obszar osłabienia.',
+  'Pokaż uszkodzenie i sąsiednie mocowania, a także miejsce zbierania się wody. Napisz, czy element jest cynkowany lub malowany i czy był już spawany. Podaj orientacyjny przekrój, bez wykonywania nowych odkrywek.',
+  'Nie skuwaj rdzy z obciążonej części i nie sprawdzaj jej wytrzymałości uderzaniem. Przy odspajaniu fragmentów lub niestabilności ogranicz użytkowanie i odsuń ludzi od miejsca zagrożenia.',
+  'MSW ustali, czy naprawę można połączyć ze zdrowym materiałem i jak odtworzyć ochronę. Wymiana odcinka może wymagać demontażu i osobnej oceny konstrukcji. Omawiamy także wygląd po wykończeniu oraz przyczynę ponownej korozji.')
+]
+
+LOCK_GUIDES=[
+ ('zamek-wielopunktowy-opor','Zamek wielopunktowy stawia opór: opis objawu',
+  'Przy zamku wielopunktowym ważne jest rozróżnienie oporu klamki, klucza i skrzydła. Powtarzanie obrotu z dużą siłą może pogorszyć usterkę.',
+  'Zapisz, na którym etapie pojawia się trudność i czy drzwi ocierają o ościeżnicę. Jeśli wejście jest otwarte, sfotografuj widoczną listwę i oznaczenia bez rozkręcania. Dodaj informację o wcześniejszej regulacji i remoncie.',
+  'Nie piłuj zaczepów, nie podgrzewaj mechanizmu i nie próbuj wymuszać pełnego obrotu klucza. Nie publikuj nacięć klucza ani kodów wkładki. Gdy drzwi nie dają się zabezpieczyć, wskaż to jako główny objaw.',
+  'MSW ustali potrzebę regulacji, naprawy lub wymiany zgodnego elementu. Po pracy ważne jest sprawdzenie wszystkich punktów ryglowania, a nie wyłącznie jednego udanego obrotu klucza. Nietypowy lub wycofany model wymaga sprawdzenia dostępności części.'),
+ ('furtka-nie-zamyka','Furtka nie zatrzaskuje się albo nie otwiera domofonem',
+  'Mechaniczna zapadka i elektryczne zwolnienie wejścia mogą dawać podobny objaw. Dokładny opis pozwala właściwie zakwalifikować zgłoszenie.',
+  'Podaj, czy furtka zamyka się ręcznie, czy klamka wraca i czy problem występuje po obu stronach. Dopisz zależność od pogody i dociskania skrzydła. Pokaż całość, słupek i oznaczenie zamka lub zaczepu bez demontażu.',
+  'Nie zwieraj przewodów i nie odsłaniaj zasilacza do zdjęcia. Nie próbuj obejścia zabezpieczeń domofonu. Jeśli skrzydło jest niestabilne, nie poruszaj nim dla demonstracji usterki.',
+  'MSW rozróżni regulację, okucie i potrzebę sprawdzenia sterowania. Zmiana elektrozaczepu wymaga potwierdzenia zgodności. W wejściu wspólnym uzgodnij dostęp i zgodę osoby zarządzającej, zanim zostanie potwierdzony zakres.'),
+ ('zamek-elektroniczny-do-istniejacych-drzwi','Czy zamek elektroniczny pasuje do obecnych drzwi?',
+  'Dobór zaczyna się od mechaniki i potrzeb użytkowników. Aplikacja nie rozwiąże oporu skrzydła, niewłaściwego okucia lub zużytej przekładni.',
+  'Przygotuj model urządzenia, zdjęcia całych drzwi i widocznych okuć. Napisz, czy drzwi obecnie zamykają się lekko. Podaj oczekiwaną obsługę bez telefonu, dostęp gości i liczbę użytkowników, bez wysyłania ich danych osobowych.',
+  'Nie przekazuj hasła do konta ani kodów w pierwszym zapytaniu. Montaż uzgadnia właściciel lub upoważniony zarządca. Przed zakupem sprawdź z serwisem także wymagania dotyczące funkcji ochronnych konkretnych drzwi.',
+  'Przy odbiorze MSW uzgodni próbę z obu stron, konta właścicielskie i procedury producenta przy rozładowaniu zasilania. Warto przećwiczyć usunięcie uprawnienia gościa. Zakres zdalnego dostępu i integracji zależy od wybranego modelu.'),
+ ('drzwi-profilowe-przed-regulacja','Drzwi aluminiowe i PVC: dane do regulacji',
+  'Ślad tarcia, niedomknięta zapadka i ciężka klamka pomagają opisać problem, ale nie przesądzają o jego przyczynie. Przygotuj widok całego wejścia.',
+  'Zapisz moment powstania usterki i związek z remontem, uszczelkami albo wcześniejszą regulacją. Pokaż szczeliny i widoczne oznaczenia okuć. Podaj obecność samozamykacza lub elektrozaczepu oraz możliwość udostępnienia obu stron drzwi.',
+  'Nie zdejmuj ciężkiego skrzydła i nie odkręcaj zawiasów do fotografii. Nie rozwiercaj zaczepu, aby doraźnie uzyskać zamknięcie. Jeżeli mocowanie jest pęknięte lub niestabilne, ogranicz użytkowanie i zgłoś ten fakt.',
+  'MSW oceni zakres regulacji dostępny dla danego systemu. Zużyte mocowanie lub uszkodzony profil mogą wymagać innej naprawy. Przy odbiorze sprawdzamy pracę skrzydła, klamki i zamka jako współpracujących elementów.'),
+ ('drzwi-uszkodzone-plan-naprawy','Uszkodzone drzwi: naprawa doraźna i docelowa',
+  'Przy uszkodzeniu wejścia potrzebna bywa najpierw możliwość zamknięcia, a następnie dobór części i naprawa materiału drzwi. Te etapy warto rozróżnić w zgłoszeniu.',
+  'Opisz, czy lokal można zabezpieczyć, jaki element został uszkodzony i kto może zaakceptować zakres. Zrób zdjęcia całości oraz widocznych śladów bez manipulowania mechanizmem. Jeśli zdarzenie wymaga zachowania dokumentacji, ustal to przed ingerencją.',
+  'Przy trwającym zagrożeniu lub podejrzeniu obecności sprawcy nie podchodź do wejścia i korzystaj z właściwej pomocy. Nie traktuj zgłoszenia do ślusarza jako zastępstwa służb ratunkowych. Dane o dostępie przekazuj prywatnie.',
+  'MSW przedstawi możliwy zakres po rozpoznaniu drzwi. Ustal, czy proponowane rozwiązanie jest tymczasowe i jakie części pozostają do wymiany. Naprawa pojedynczego zamka nie potwierdza automatycznie parametrów całego wejścia.'),
+ ('wejscie-wspolne-zlecenie','Zlecenie serwisu wejścia wspólnego przez zarządcę',
+  'Przy drzwiach używanych przez wiele osób ważne są nie tylko części, ale też uzgodniony dostęp, czas prac i odpowiedzialność za odbiór.',
+  'Przygotuj opis częstotliwości usterki, zdjęcia całego wejścia i oznaczenia okuć. Podaj osobę akceptującą zakres oraz godziny możliwego udostępnienia. Zaznacz domofon, kontrolę dostępu i szczególną funkcję drzwi, jeśli wynika z dokumentacji.',
+  'Nie wysyłaj list lokatorów, kart dostępu ani kodów w zapytaniu o wycenę. Zmiany uprawnień i konfiguracji uzgadnia osoba upoważniona. Nie wyłączaj samodzielnie funkcji ochronnych, aby ułatwić pracę serwisowi.',
+  'MSW rozdzieli mechanikę drzwi i ewentualne zadania właściwego serwisu systemu. Ustal zakres prób przy odbiorze oraz potrzebną dokumentację. Dobór zamiennika powinien uwzględniać funkcję wejścia, a nie tylko możliwość przykręcenia elementu.')
+]
+
+PROFILES={
+ 'spawacz':{
+  'label':'Spawacz','lower':'spawacz','title':'Spawacz z dojazdem. Bramy, balustrady i metal.',
+  'intro':'Mobilny Serwis Warszawa wykonuje naprawy spawalnicze bram, ogrodzeń, poręczy i metalowego wyposażenia. Rozpoznajemy materiał, stan połączenia i warunki pracy. Obsługujemy 18 dzielnic Warszawy i 200 miejscowości w okolicy; zakres i dojazd potwierdzamy po zgłoszeniu.',
+  'tag':'Dobre połączenie zaczyna się od rozpoznania','focus':'Bramy • stal • aluminium • inox',
+  'promise':'Naprawa metalu z oceną materiału, mocowania i otoczenia.',
+  'detail':'W MSW łączymy ocenę pękniętego połączenia z przygotowaniem stanowiska, potrzebnym demontażem i uzgodnionym wykończeniem. Sprawdzamy, dlaczego element uległ uszkodzeniu; technologię i możliwość naprawy dobieramy po rozpoznaniu.',
+  'services':WELD_SERVICES,'guides':WELD_GUIDES,'image':'spawacz-local.webp',
+  'image_alt':'Ilustracja spawacza w osłonie twarzy i rękawicach przy naprawie podpartej stalowej bramy',
+  'scope':'naprawy bram, ogrodzeń, balustrad, wybranych elementów aluminiowych, nierdzewnych i wyposażenia metalowego',
+  'objects':['Brama lub furtka','Ogrodzenie lub balustrada','Schody lub podest','Mebel lub wyposażenie','Inny element metalowy'],
+  'stages':['Naprawa uszkodzenia','Wymiana fragmentu','Przeróbka lub dopasowanie','Oględziny i wycena'],
+  'prep_label':'Materiał i dokumentacja','prep_options':['Materiał do rozpoznania','Stal — mam oznaczenie lub dokumentację','Stal nierdzewna — gatunek do potwierdzenia','Aluminium — stop do potwierdzenia'],
+  'prompt':'Podaj zastosowanie, wymiary, stan powłoki i możliwość dostępu do obu stron. Nie przemieszczaj niestabilnego elementu do zdjęcia.',
+  'handover':['Zakres naprawionego połączenia i współpracę z mocowaniem lub ruchomą częścią.','Uzgodnione wykończenie, ochronę antykorozyjną i ewentualne dalsze prace.','Warunki ponownego używania oraz dodatkową ocenę wymaganą dla elementów szczególnych.'],
+  'work':'Przed pracą ustalamy przygotowanie stanowiska, zabezpieczenie otoczenia, potrzebny demontaż i sposób odtworzenia powłoki. Materiał oraz funkcja części decydują o kwalifikacji naprawy. Elementy nośne, ciśnieniowe i części bezpieczeństwa wymagają odrębnego rozpoznania.',
+  'topics':[
+   ('spawanie-bram','Bramy i zawiasy','Ramy, mocowania i połączenia skrzydła. Ocenę łączymy z geometrią, podparciem i współpracą z napędem.','brama-pekla-przy-zawiasie'),
+   ('spawanie-ogrodzen','Ogrodzenia i furtki','Pęknięcia, ubytki i osłabione mocowania. Ustalamy zakres oraz ochronę powierzchni po naprawie.','korozja-czy-pekniecie'),
+   ('spawanie-poreczy','Poręcze, balustrady i schody','Połączenia i mocowania przy przejściach. Wymagana ocena funkcji elementu oraz zabezpieczenie strefy.','schody-metalowe-zgloszenie'),
+   ('spawanie-stali-nierdzewnej','Stal nierdzewna i wyposażenie','Uchwyty, spoiny, ramy i zaplecza lokali. Zastosowanie i wykończenie uzgadniamy dla konkretnej części.','inox-gastronomia-odbior'),
+   ('spawanie-aluminium','Elementy aluminiowe','Możliwość naprawy po rozpoznaniu materiału i zastosowania. Podaj oznaczenia oraz dokumentację, jeśli są dostępne.','aluminium-przed-naprawa'),
+   ('spawanie-i-wymiana-profili','Korozja i wymiana profili','Porównujemy naprawę miejscową z wymianą odcinka. Zdjęcie nie potwierdza grubości pozostałej ścianki.','profil-rdzewieje-kiedy-wymiana')]
+ },
+ 'slusarz':{
+  'label':'Ślusarz','lower':'ślusarz','title':'Ślusarz z dojazdem. Zamki, wkładki i sprawne drzwi.',
+  'intro':'Mobilny Serwis Warszawa naprawia zamki, wymienia wkładki, reguluje drzwi i montuje wybrane zamki elektroniczne. Obsługujemy domy, mieszkania oraz wejścia zarządzane w 18 dzielnicach Warszawy i 200 miejscowościach. Zakres i koszt uzgadniamy przed pracą.',
+  'tag':'Wejście, które działa jak powinno','focus':'Zamki • wkładki • drzwi • elektronika',
+  'promise':'Ocena całego wejścia, dobór zgodnych części i uzgodniony odbiór.',
+  'detail':'W MSW sprawdzamy współpracę wkładki, zamka, klamki, zaczepów i skrzydła. Rozróżniamy awarię mechanizmu, zużycie okucia i potrzebę regulacji. Prace przy dostępie do lokalu uzgadniamy z właścicielem albo osobą upoważnioną.',
+  'services':LOCK_SERVICES,'guides':LOCK_GUIDES,'image':'slusarz-local.webp',
+  'image_alt':'Ilustracja ślusarza oceniającego okucie otwartych drzwi wejściowych',
+  'scope':'naprawy zamków, wymianę wkładek, regulację drzwi, obsługę furtek i wejść wspólnych oraz dobór zamków elektronicznych',
+  'objects':['Drzwi domu','Drzwi mieszkania lub apartamentu','Furtka albo wejście na posesję','Wejście wspólne','Drzwi lokalu firmowego'],
+  'stages':['Naprawa lub diagnostyka','Wymiana zamka lub wkładki','Regulacja i dobór okuć','Nowy montaż lub elektronika','Awaryjne odzyskanie dostępu'],
+  'prep_label':'Dostęp do drzwi','prep_options':['Stan do ustalenia','Drzwi są otwarte','Drzwi są zatrzaśnięte','Drzwi są zamknięte kluczem'],
+  'prompt':'Opisz osobno zachowanie klucza, klamki i skrzydła. Nie dodawaj nacięć klucza, kodów, haseł ani dokumentów tożsamości.',
+  'handover':['Pracę klamki, zamka i wszystkich uzgodnionych punktów ryglowania.','Swobodne zamykanie bez wymuszania obrotu klucza lub podnoszenia skrzydła.','Przekazane części i klucze, a przy elektronice konta właściciela oraz procedury producenta.'],
+  'work':'Przed pracą rozdzielamy otwarcie, wymianę części, regulację i docelowe zabezpieczenie. Uprawnienie do lokalu potwierdzamy w uzgodniony sposób. W wejściu wspólnym potrzebny jest kontakt z zarządcą; szczególne funkcje drzwi wymagają właściwego doboru okuć.',
+  'topics':[
+   ('wymiana-wkladki','Wymiana wkładek','Po utracie kluczy, zmianie lokatora lub zużyciu. Dobieramy część do drzwi i osłony, bez publikowania kodów.','zgubione-klucze-co-przygotowac'),
+   ('naprawa-zamka','Zamki i ryglowanie','Zamek, listwa wielopunktowa i klamka wymagają zgodnego doboru. Opisz, na którym etapie pojawia się problem.','zamek-wielopunktowy-opor'),
+   ('regulacja-drzwi','Drzwi, zawiasy i zaczepy','Opór nie zawsze oznacza awarię wkładki. Sprawdzamy ustawienie skrzydła i warunki zamykania.','drzwi-profilowe-przed-regulacja'),
+   ('awaryjne-otwieranie','Awaryjne otwieranie','Zakres po rozpoznaniu drzwi i potwierdzeniu uprawnienia. Koszt oraz możliwą ingerencję uzgadniamy przed pracą.','zgubione-klucze-co-przygotowac'),
+   ('zamki-elektroniczne','Zamki elektroniczne','Najpierw mechanika i zgodność modelu, potem montaż, właścicielskie konta oraz odbiór funkcji.','zamek-elektroniczny-do-istniejacych-drzwi'),
+   ('zamki-do-furtek-i-bram','Furtki i wejścia wspólne','Zamki, zaczepy, klamki i domykanie. Rozdzielamy mechanikę wejścia od zasilania i sterowania systemu.','furtka-nie-zamyka')]
+ }
+}
+
+def expand_offer(portal,key):
+    p=deepcopy(portal);profile=PROFILES[key]
+    p.update({k:profile[k] for k in ['tag','title','intro','focus','promise','detail']})
+    p['services']+=profile['services'];p['guides']+=profile['guides']
+    return p
+
+def related_map(key):
+    profile=PROFILES[key]
+    result={service[0]:guide[0] for service,guide in zip(profile['services'],profile['guides'])}
+    for service,_,_,guide in profile['topics']:result.setdefault(service,guide)
+    return result

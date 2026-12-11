@@ -36,7 +36,7 @@ document.querySelectorAll('.brief-planner').forEach(planner=>{
   const lines=['Dzień dobry, proszę o ustalenie zakresu i terminu prac MSW.',
    'Lokalizacja: '+planner.dataset.location+(area?' — obszar '+area:''),
    'Usługi: '+(topics.length?topics.join(', '):'do doprecyzowania'),
-   'Obiekt: '+data.get('object'),'Etap: '+data.get('stage'),'Przewody: '+data.get('cabling'),
+   (planner.dataset.objectLabel||'Obiekt')+': '+data.get('object'),'Etap: '+data.get('stage'),(planner.dataset.preparationLabel||'Przewody')+': '+data.get('cabling'),
    'Dokładny adres, opis potrzeb i zdjęcia przekażę prywatnie.',
    'Strona zgłoszenia: '+location.origin+planner.dataset.page];
   const value=lines.join('\n');if(output)output.value=value;
