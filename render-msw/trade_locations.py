@@ -1,9 +1,14 @@
 """Local welding/locksmith destinations with verified geography and useful inquiry tools."""
-import csv,io
+import csv,io,json
+from pathlib import Path
 from urllib.parse import quote
-from electric_locations import DATA,DISTRICTS,TOWNS,ALL,E,nearby,km,location_cards,make_map,local_context
+from electric_locations import DATA,DISTRICTS,TOWNS as BASE_TOWNS,E,nearby,km,location_cards,make_map,local_context
 from import_locations import distance
 from trade_content import PROFILES
+
+# The trade-only expansion leaves the electric portal's 200 verified locations intact.
+TOWNS=BASE_TOWNS+json.loads(Path(__file__).with_name('trade_extra_locations.json').read_text())['towns']
+ALL=DISTRICTS+TOWNS
 
 # These are preparation scenarios, not claims about the age/type of local buildings or past jobs.
 NOTES={
@@ -50,12 +55,12 @@ class TradeCoverage:
         self.key=key;self.p=PROFILES[key];self.portal=portal
         self.by_path={p['path'].strip('/'):p for p in ALL}
         self.note_index=0 if key=='spawacz' else 1
-        assert len(DISTRICTS)==18 and len(TOWNS)==200 and len(self.by_path)==218
+        assert len(DISTRICTS)==18 and len(TOWNS)==220 and len(self.by_path)==238
         assert all(d['slug'] in NOTES for d in DISTRICTS)
 
     def teaser(self):
         p=self.p
-        return f'<section class="coverage-teaser"><div><span class="eyebrow">Mobilny Serwis Warszawa</span><h2>{E(p["label"])}: 18 dzielnic i 200 miejscowości.</h2><p>Wybierz miejsce pracy, sprawdź zakres i przygotuj zgłoszenie ze szczegółami potrzebnymi do uzgodnienia wizyty.</p></div><div class="actions"><a class="button" href="/warszawa/">Dzielnice Warszawy</a><a class="button secondary" href="/okolice-warszawy/">Miasta i wsie w okolicy</a></div></section>'
+        return f'<section class="coverage-teaser"><div><span class="eyebrow">Mobilny Serwis Warszawa</span><h2>{E(p["label"])}: 18 dzielnic i {len(TOWNS)} miejscowości.</h2><p>Wybierz miejsce pracy, sprawdź zakres i przygotuj zgłoszenie ze szczegółami potrzebnymi do uzgodnienia wizyty.</p></div><div class="actions"><a class="button" href="/warszawa/">Dzielnice Warszawy</a><a class="button secondary" href="/okolice-warszawy/">Miasta i wsie w okolicy</a></div></section>'
 
     def topic_cards(self):
         return '<div class="topic-grid">'+''.join(f'<article class="topic-card"><span class="topic-number">0{i}</span><h3>{E(title)}</h3><p>{E(desc)}</p><a class="text-link" href="/uslugi/{slug}/">Zakres prac</a><a href="/poradniki/{guide}/">Przygotowanie zgłoszenia</a></article>' for i,(slug,title,desc,guide) in enumerate(self.p['topics'],1))+'</div>'
@@ -86,14 +91,15 @@ class TradeCoverage:
         geography='<section class="local-context">'+self.context(loc,neighbours)+f'<aside class="geo-panel"><span class="eyebrow">Twoja okolica</span><img src="{map_path}" width="640" height="410" loading="lazy" alt="Szkic położenia: {E(loc["name"])} i pobliskie lokalizacje"><ol class="geo-legend">{legend}</ol><p class="small">Czerwony punkt: {E(loc["name"])}. Punkty PRNG; linie nie przedstawiają tras drogowych ani granic dojazdu.</p></aside></section>'
         services='<section id="uslugi-lokalnie"><div class="section-heading"><div><span class="eyebrow">Wykonuje Mobilny Serwis Warszawa</span><h2>'+E('Naprawy spawalnicze przy domu i w obiekcie' if self.key=='spawacz' else 'Sprawne drzwi i kontrola dostępu')+'</h2></div><p>Wybierz temat, aby zobaczyć zakres, przygotowanie i warunki wykonania. Pełny katalog zawiera także pozostałe specjalizacje MSW.</p></div>'+self.topic_cards()+'<p class="all-services-link"><a class="text-link" href="/uslugi/">Zobacz wszystkie 11 usług w tym portalu</a></p></section>'
         handover='<section class="split"><div><span class="eyebrow">Jasne ustalenia przed pracą</span><h2>Zakres, części i sposób wykonania</h2><p>'+E(p['work'])+'</p><p>'+E(self.portal['pricing'])+'</p><a class="text-link" href="/cennik/">Zasady wyceny w MSW</a></div><div><h2>Co ustalamy przy odbiorze</h2><ul class="checks">'+''.join('<li>'+E(s)+'</li>' for s in p['handover'])+'</ul></div></section>'
-        source=f'<section class="source-note"><h2>Położenie i obszar dojazdu</h2><p>MSW działa mobilnie w Warszawie i okolicach do około 80 km. Dokładną trasę, dostęp i termin ustalamy po zapoznaniu się ze zgłoszeniem. Ta strona opisuje obsługę wyjazdową, nie lokalny punkt przyjęć.</p><p class="small">Źródło nazw i położenia: <a href="{E(DATA["provenance"]["prng"])}" target="_blank" rel="noopener">PRNG, GUGiK</a>; dane odczytane 11 grudnia 2026. Punkt PRNG {E(loc["prng_id"])}{E(" · SIMC "+loc["simc"] if loc["simc"] else "")}. Odległości są w linii prostej. Punkt odniesienia w centrum Warszawy 52,229676°N, 21,012229°E nie jest adresem siedziby MSW.</p><div class="actions"><a class="button secondary" href="/warszawa/">Wszystkie dzielnice</a><a class="button secondary" href="/okolice-warszawy/">Wszystkie miejscowości</a></div></section>'
+        id_note=('Punkt PRNG '+loc['prng_id']+' · ' if loc['prng_id'] else '')+('SIMC '+loc['simc'] if loc['simc'] else '')
+        source=f'<section class="source-note"><h2>Położenie i obszar dojazdu</h2><p>MSW działa mobilnie w Warszawie i okolicach do około 80 km. Dokładną trasę, dostęp i termin ustalamy po zapoznaniu się ze zgłoszeniem. Ta strona opisuje obsługę wyjazdową, nie lokalny punkt przyjęć.</p><p class="small">Źródło nazw i położenia: <a href="{E(DATA["provenance"]["prng"])}" target="_blank" rel="noopener">PRNG, GUGiK</a>; dane odczytane 11 grudnia 2026. {E(id_note)}. Odległości są w linii prostej. Punkt odniesienia w centrum Warszawy 52,229676°N, 21,012229°E nie jest adresem siedziby MSW.</p><div class="actions"><a class="button secondary" href="/warszawa/">Wszystkie dzielnice</a><a class="button secondary" href="/okolice-warszawy/">Wszystkie miejscowości</a></div></section>'
         return title,desc,hero+geography+services+self.planner(loc)+handover+cta('Uzgodnij zakres z MSW: '+name)+source
 
     def directory(self,items,is_district,cta):
-        p=self.p;title=p['label']+' — '+('18 dzielnic Warszawy' if is_district else '200 miejscowości pod Warszawą')+' | MSW'
+        p=self.p;title=p['label']+' — '+('18 dzielnic Warszawy' if is_district else f'{len(TOWNS)} miejscowości pod Warszawą')+' | MSW'
         desc=p['label']+' MSW z dojazdem. Wybierz dzielnicę, miasto lub wieś, poznaj zakres i przygotuj zgłoszenie do naszej firmy.'
         other='<a href="/okolice-warszawy/">Miasta i wsie pod Warszawą</a>' if is_district else '<a href="/warszawa/">Dzielnice Warszawy</a>'
-        lead=('Każda z 18 dzielnic ma własną stronę z zakresem usług, obszarami MSI i planerem zgłoszenia. Wyszukiwarka rozpoznaje także nazwy obszarów, na przykład Tarchomin, Sadyba i Stara Miłosna.' if is_district else 'Wybierz jedną z 200 samodzielnych miejscowości: 35 miast i 165 wsi w 49 gminach. Każda ma własną stronę z danymi gminy i powiatu, zakresem usług oraz planerem. Kolejność rozpoczyna się od miejsc najbliższych punktowi odniesienia w centrum Warszawy.')
+        lead=('Każda z 18 dzielnic ma własną stronę z zakresem usług, obszarami MSI i planerem zgłoszenia. Wyszukiwarka rozpoznaje także nazwy obszarów, na przykład Tarchomin, Sadyba i Stara Miłosna.' if is_district else f'Wybierz jedną z {len(TOWNS)} samodzielnych miejscowości: {sum(x["kind"]=="miasto" for x in TOWNS)} miast i {sum(x["kind"]=="wieś" for x in TOWNS)} wsi w {len({(x["commune"],x["county"]) for x in TOWNS})} gminach. Każda ma własną stronę z danymi gminy i powiatu, zakresem usług oraz planerem. Kolejność rozpoczyna się od miejsc najbliższych punktowi odniesienia w centrum Warszawy.')
         select=''
         if not is_district:select='<label for="county-filter">Powiat<select id="county-filter" data-county-filter><option value="">Wszystkie powiaty</option>'+''.join(f'<option>{E(c)}</option>' for c in sorted({x['county'] for x in items}))+'</select></label>'
         body=f'<p class="lead">{E(lead)}</p><p>{other} · <a href="/uslugi/">Pełny zakres usług</a> · <a href="/lokalizacje.csv" download>Pobierz wykaz lokalizacji CSV</a></p><section class="coverage-directory" data-coverage-directory><div class="directory-filters"><label for="location-search">Znajdź {E("dzielnicę lub obszar" if is_district else "miejscowość lub gminę")}<input id="location-search" data-location-search type="search" placeholder="Nazwa lokalizacji" autocomplete="off"></label>{select}</div><p class="directory-status" data-location-status role="status">Liczba lokalizacji: {len(items)}.</p>'+location_cards(items)+'<p data-location-empty hidden>Brak dopasowania. Zmień nazwę lub filtr powiatu albo zapytaj o dojazd w formularzu MSW.</p></section>'
@@ -102,7 +108,7 @@ class TradeCoverage:
 
     def add_pages(self,add,cta,out):
         for loc in ALL:
-            assert loc['prng_id'] and loc['source'] and loc['commune'] and loc['county']
+            assert (loc['prng_id'] or loc['simc']) and loc['source'] and loc['commune'] and loc['county']
             assert 51.7<loc['lat']<52.8 and 20.1<loc['lon']<21.9
             assert loc.get('areas') if loc['category']=='district' else loc['kind'] in ['miasto','wieś']
             title,desc,body=self.local_page(loc,cta,out);add(loc['path'].strip('/'),title,desc,body,'local')

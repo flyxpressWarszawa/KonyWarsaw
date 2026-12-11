@@ -110,7 +110,7 @@ def build(key):
  manifest={'key':key,'origin':origin,'name':p['name'],'pages':[{'path':'/'+s+'/' if s else '/','title':v[0],'type':v[3]} for s,v in pages.items()],'images':[{'path':'/assets/hero.webp','kind':'AI editorial illustration','not_a_real_job_photo':True}],'verification_present':bool(token)}
  if covered:
   manifest['images'].append({'path':'/assets/'+extra_image,'kind':'AI editorial illustration','not_a_real_job_photo':True})
-  manifest['coverage']={'districts':18,'towns':200,'updated':'2026-12-11','source':'PRNG / ZDM MSI'}
+  manifest['coverage']={'districts':18,'towns':len(coverage.by_path)-18 if key in ['spawacz','slusarz'] else 200,'updated':'2026-12-11','source':'PRNG / ZDM MSI'}
  manifest['verification_present']=bool(token or verification.get('files'))
  (out/'content-manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2))
  print(json.dumps({'key':key,'origin':origin,'pages':len(pages),'output':str(out)},ensure_ascii=False))
