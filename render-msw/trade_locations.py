@@ -7,7 +7,7 @@ from import_locations import distance
 from trade_content import PROFILES
 
 # The trade-only expansion leaves the electric portal's 200 verified locations intact.
-TOWNS=BASE_TOWNS+json.loads(Path(__file__).with_name('trade_extra_locations.json').read_text())['towns']
+TOWNS=sorted(BASE_TOWNS+json.loads(Path(__file__).with_name('trade_extra_locations.json').read_text())['towns'],key=lambda item:item['centre_km'])
 ALL=DISTRICTS+TOWNS
 
 # These are preparation scenarios, not claims about the age/type of local buildings or past jobs.
