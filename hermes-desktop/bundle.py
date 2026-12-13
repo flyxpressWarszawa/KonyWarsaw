@@ -74,7 +74,22 @@ await startMSW({els,addMessage,remember:record=>messages.push(record),clear:()=>
     main=main[:a]+main[a:b].replace('await activeTab()', '(isAttachedPanelResidency() ? await resolveAttachedPanelOwnerTab() : await activeTab())')+main[b:]
     main+="""
 import {mountDesktopTools} from './msw-tools.mjs';
-await mountDesktopTools({get:()=>settings, attach:enableBrowserControl,
+await mountDesktopTools({get:()=>settings,
+  attach:async()=>{
+    // A newly pinned tab can begin as a draft. Pair a real server session before control.
+    const response=await apiFetch('/api/sessions?limit=32');
+    if(!response.ok)throw Error('Lokalna sesja jest niedostępna.');
+    const known=(await response.json()).sessions;
+    if(!known.some(row=>row.id===settings.sessionId)){
+      const next=await apiFetch('/api/sessions',{method:'POST',body:JSON.stringify({source:'hermes_browser'})});
+      if(!next.ok)throw Error('Nie udało się utworzyć sesji karty.');
+      const row=(await next.json()).session;
+      settings={...settings,sessionId:row.id,sessionTitle:row.title};
+      await setPackedBrowserSettings(settings);
+      if(settings.browserControlEnabled)await browserControlMessage('HERMES_CONTROLLER_SETTINGS_REFRESH');
+    }
+    return enableBrowserControl();
+  },
   stop:detachBrowserControl, status:()=>browserControlMessage('HERMES_CONTROLLER_STATUS'), api:apiFetch,
   open:()=>openSettingsDialog({pane:'connections'})});
 """
