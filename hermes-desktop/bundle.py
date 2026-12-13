@@ -53,6 +53,11 @@ def bundle(src, dest):
     manifest['action']['default_title']='Hermes MSW · Alt+H'
     manifest['content_security_policy']={'extension_pages':"default-src 'self'; script-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'none';"}
     (dest/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False))
+    # Load the Polish UI and the English fallback on the low-memory desktop.
+    locales=dest/'lib/i18n-registry.mjs'
+    locale_src=locales.read_text()
+    locale_src=re.sub(r"import (?!enMessages|plMessages)([a-zA-Z]+Messages) from './locales/[^']+';",r"const \1 = {};",locale_src)
+    locales.write_text(locale_src)
     js=files['sidepanel.js'].decode()
     start=js.index('subscribeLocale(() => {', js.index('async function runStartupReadiness()'))
     stop=js.index('void initializeUpdateFlow();',start)+len('void initializeUpdateFlow();')

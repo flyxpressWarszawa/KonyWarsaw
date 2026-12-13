@@ -230,12 +230,26 @@ def install_local_panel(sample=None):
 
 async def open_panel(page):
     # Internal startup check only. No caller-supplied URL or script.
-    await cdp(page,'Page.navigate',{'url':EXTENSION_URL})
-    for _ in range(36):
-        await asyncio.sleep(.28)
-        pages=await tabs()
-        if any(p['url']==EXTENSION_URL and p['title']=='Hermes MSW · 0.4.2' for p in pages):
-            return
+    await asyncio.sleep(1)
+    for attempt in range(3):
+        try:
+            nav=await cdp(page,'Page.navigate',{'url':EXTENSION_URL})
+            if nav and nav.get('errorText'):
+                print("Retrying registration of local extension",attempt+1)
+                await asyncio.sleep(2+attempt)
+                continue
+        except (TimeoutError,OSError,ValueError):
+            pass
+        for _ in range(30):
+            await asyncio.sleep(.55)
+            try:
+                pages=await tabs()
+            except (OSError,TimeoutError):
+                continue
+            if any(p['url']==EXTENSION_URL and p['title']=='Hermes MSW · 0.4.2' for p in pages):
+                print('MSW local panel ready')
+                return
+        print('Panel not ready on pass',attempt+1)
     raise RuntimeError('Hermes Browser Extension startup failed')
 
 async def startup(app, sample=None):
