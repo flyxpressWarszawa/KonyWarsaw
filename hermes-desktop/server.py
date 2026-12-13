@@ -1,11 +1,13 @@
 import asyncio, os, secrets, hashlib, hmac, time, json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import urlparse
 from aiohttp import web, ClientSession, ClientTimeout, WSMsgType
 
 SECRET=os.environ.get('DESKTOP_SECRET','')
 COOKIE=hmac.new(SECRET.encode(),b'hermes-desktop-session',hashlib.sha256).hexdigest()
 PROCS=[]
+PROFILE=TemporaryDirectory(prefix='msw-chromium-')
 TICKETS={}
 PORT=int(os.environ.get('PORT','10000'))
 LOGIN='''<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Okno Hermesa</title><style>body{font:18px system-ui;background:#102e29;color:#fff;max-width:560px;margin:12vh auto;padding:24px}input,button{box-sizing:border-box;font:inherit;width:100%;padding:14px;margin:10px 0;border-radius:8px}button{background:#ddecab}p{line-height:1.6}</style><h1>Przeglądarka Hermesa</h1><p>Prywatne okno Chromium. Na darmowym serwerze dane sesji mogą zniknąć po ponownym uruchomieniu.</p><form method="post" action="/session"><label>Klucz dostępu<input name="secret" type="password" autocomplete="off" required></label><button>Otwórz okno</button></form></html>'''
@@ -31,7 +33,7 @@ async def gate(request,handler):
     return response
 
 async def health(request):
-    ready=len(PROCS)==5 and all(p.returncode is None for p in PROCS)
+    ready=len(PROCS)==3 and all(p.returncode is None for p in PROCS)
     return web.json_response({'ready':ready},status=200 if ready else 503)
 
 async def home(request):
@@ -92,7 +94,9 @@ async def api(request):
             out=await cdp(items[0],'Target.createTarget',{'url':url})
     else:
         if not tab: raise ValueError()
-        if action=='screenshot': out=await cdp(tab,'Page.captureScreenshot',{'format':'jpeg','quality':70})
+        if action=='screenshot':
+            async with SHOT_LOCK:
+                out=await cdp(tab,'Page.captureScreenshot',{'format':'jpeg','quality':68,'captureBeyondViewport':False})
         elif action=='reload': out=await cdp(tab,'Page.reload')
         elif action in ('back','forward'):
             history=await cdp(tab,'Page.getNavigationHistory'); index=history['currentIndex']+(-1 if action=='back' else 1)
@@ -117,10 +121,72 @@ async def api(request):
         else: raise ValueError()
     return web.json_response({'ok':True,'result':out})
 
+# The normal workroom uses screenshots. Start the two legacy desktop processes
+# only for a live, authenticated noVNC viewer, and share them between viewers.
+VNC_COMMANDS=[["x11vnc","-display",":99","-localhost","-forever","-shared","-nopw","-rfbport","5900","-quiet"],["websockify","127.0.0.1:6081","127.0.0.1:5900"]]
+VIEWERS=0
+BRIDGE=[]
+BRIDGE_LOCK=asyncio.Lock()
+SHOT_LOCK=asyncio.Lock()
+
+async def spawn(cmd):
+    return await asyncio.create_subprocess_exec(*cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
+
+async def stop(group):
+    children=group[:]
+    group.clear()
+    for p in reversed(children):
+        if p.returncode is None:
+            try: p.terminate()
+            except ProcessLookupError: pass
+    if not children: return
+    try:
+        await asyncio.wait_for(asyncio.gather(*(p.wait() for p in children),return_exceptions=True),3)
+    except asyncio.TimeoutError:
+        for p in children:
+            if p.returncode is None:
+                try: p.kill()
+                except ProcessLookupError: pass
+        await asyncio.gather(*(p.wait() for p in children),return_exceptions=True)
+
+async def ensure_bridge():
+    global VIEWERS
+    async with BRIDGE_LOCK:
+        if not BRIDGE or any(p.returncode is not None for p in BRIDGE):
+            await stop(BRIDGE)
+            try:
+                for cmd in VNC_COMMANDS:
+                    BRIDGE.append(await spawn(cmd))
+                    await asyncio.sleep(.55)
+                if any(p.returncode is not None for p in BRIDGE): raise web.HTTPServiceUnavailable()
+            except BaseException:
+                await stop(BRIDGE)
+                raise
+        VIEWERS+=1
+
+async def release_bridge():
+    global VIEWERS
+    async with BRIDGE_LOCK:
+        VIEWERS-=1
+        if VIEWERS==0: await stop(BRIDGE)
+
 async def socket(request):
-    client=web.WebSocketResponse(protocols=['binary']);await client.prepare(request)
+    await ensure_bridge()
+    try: return await bridge_socket(request)
+    finally: await asyncio.shield(release_bridge())
+
+async def bridge_socket(request):
+    client=web.WebSocketResponse(protocols=['binary'])
     async with ClientSession() as session:
-        async with session.ws_connect('http://127.0.0.1:6081/',protocols=['binary']) as remote:
+        for attempt in range(15):
+            try:
+                remote=await session.ws_connect('http://127.0.0.1:6081/',protocols=['binary'])
+                break
+            except OSError:
+                if attempt==14: raise web.HTTPServiceUnavailable()
+                await asyncio.sleep(.15)
+        async with remote:
+            await client.prepare(request)
             async def relay(src,dst):
                 async for msg in src:
                     if msg.type==WSMsgType.BINARY: await dst.send_bytes(msg.data)
@@ -134,14 +200,42 @@ async def socket(request):
 
 async def startup(app):
     if len(SECRET)<32: raise RuntimeError('DESKTOP_SECRET required')
-    cmds=[['Xvfb',':99','-screen','0','1280x800x24','-nolisten','tcp'],['openbox'],['chromium','--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--no-first-run','--disable-background-networking','--disable-sync','--remote-debugging-address=127.0.0.1','--remote-debugging-port=9222','--user-data-dir=/tmp/hermes-profile','--window-size=1280,800','https://www.google.com/'],['x11vnc','-display',':99','-localhost','-forever','-shared','-nopw','-rfbport','5900','-quiet'],['websockify','127.0.0.1:6081','127.0.0.1:5900']]
+    cmds=[["Xvfb",":99","-screen","0","1280x800x24","-nolisten","tcp"],["openbox"],
+          ["chromium","--no-sandbox","--disable-dev-shm-usage","--disable-gpu","--no-first-run","--disable-background-networking","--disable-sync","--remote-debugging-address=127.0.0.1","--remote-debugging-port=9222","--user-data-dir="+PROFILE.name,"--window-size=1100,720","--disable-extensions","--disable-default-apps","--disable-component-update","--disable-features=BackForwardCache,Prerender2,OptimizationHints","--num-raster-threads=1","--disk-cache-size=8388608","--media-cache-size=4194304","--window-position=0,0","about:blank"]]
     for cmd in cmds:
-        PROCS.append(await asyncio.create_subprocess_exec(*cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL));await asyncio.sleep(1)
+        PROCS.append(await spawn(cmd))
+        await asyncio.sleep(1)
+    # Wait for Chromium before accepting requests. A local welcome page leaves
+    # room for the first working tab without loading a search provider at boot.
+    for _ in range(25):
+        if any(p.returncode is not None for p in PROCS): break
+        try:
+            pages=await asyncio.wait_for(tabs(),1)
+        except Exception:
+            pages=[]
+        if pages:
+            if pages[0].get('url')=='about:blank':
+                try:
+                    tree=await cdp(pages[0],'Page.getFrameTree')
+                    welcome="""<!doctype html><html lang="pl"><meta charset="utf-8"><title>MSW · Start</title>
+                    <style>body{background:#f1f6f5;color:#173c39;font:21px/1.5 system-ui;margin:9% auto;width:75%}
+                    strong{color:#186148}h1{font-size:42px;letter-spacing:-1px;margin-bottom:16px}
+                    a{color:#165a48}p{max-width:54ch}small{color:#476663}</style>
+                    <strong>MSW / Hermes</strong><h1>Przeglądarka jest gotowa</h1>
+                    <p>Wpisz publiczny adres w pasku nad kartą lub wybierz „Wznów pracę”. Możesz też otworzyć <a href="https://www.google.com/" rel="noreferrer">wyszukiwarkę Google</a> w tej karcie.</p>
+                    <small>To wspólne okno. Dane logowania zachowaj w prywatnym sejfie.</small></html>"""
+                    await cdp(pages[0],'Page.setDocumentContent',{'frameId':tree['frameTree']['frame']['id'],'html':welcome})
+                except Exception:
+                    pass
+            return
+        await asyncio.sleep(.35)
+    await stop(PROCS)
+    raise RuntimeError('Chromium unavailable at startup')
 
 async def cleanup(app):
-    for p in reversed(PROCS):
-        if p.returncode is None:p.terminate()
-    await asyncio.gather(*(p.wait() for p in PROCS),return_exceptions=True)
+    await stop(BRIDGE)
+    await stop(PROCS)
+    PROFILE.cleanup()
 
 app=web.Application(middlewares=[gate],client_max_size=18000)
 app.router.add_get('/health',health);app.router.add_get('/',home);app.router.add_post('/session',session)
