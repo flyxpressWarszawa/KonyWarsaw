@@ -279,6 +279,15 @@ async def startup(app, sample=None):
 async def cleanup(app):
     await stop(BRIDGE)
     await stop(PROCS)
+    # Chromium helpers can finish writing Preferences after their parent exits.
+    import errno
+    for wait in (.25,.4,.7,1,1.5):
+        await asyncio.sleep(wait)
+        try:
+            PROFILE.cleanup()
+            return
+        except OSError as e:
+            if e.errno not in (errno.ENOTEMPTY,errno.EBUSY): raise
     PROFILE.cleanup()
 
 app=web.Application(middlewares=[gate],client_max_size=18000)
