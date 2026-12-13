@@ -31,3 +31,10 @@ body.msw::before,body.msw::after,.msw .message-rail,.msw .message-actions,.msw .
 .msw #messages .message-content,.msw #messages .message-content *{color:#163831!important;font-size:16px;line-height:1.48;overflow-wrap:anywhere}
 .msw #messages .message-role{display:block;font:bold 12px system-ui;color:#35745d;margin-bottom:4px}
 .msw #messages .message-content :is(p,ul,ol){margin:6px 0}
+.msw .msw-intro h1{font:720 clamp(23px,4vw,32px)/1.16 system-ui,sans-serif;letter-spacing:-.75px}
+.msw .msw-help{color:#4c655a;font:13px/1.4 system-ui;margin:13px 0 2px;display:block}
+.msw #messages:empty{display:none}
+.msw #messages{gap:8px;padding:8px 0}
+.msw #messages .message.user{padding:9px 15px}
+@media(max-height:600px){.msw main .topbar{padding:8px 0}.msw main .bottom-dock{padding:4px 0 8px}.msw #composer #promptInput{min-height:42px!important;height:46px!important}.msw #messages .message-content :is(p,ul,ol){margin:3px 0}.msw #appScroll{padding-bottom:5px}}
+@media(max-width:405px){.msw .msw-brand small{font-size:9px;letter-spacing:.6px}.msw .msw-brand img{width:28px;height:28px}.msw .msw-brand{gap:6px;font-size:16px}.msw .msw-reset{font-size:12px;padding:6px 8px}.msw .msw-intro{padding-top:15px}.msw .msw-samples button{font-size:13px;padding:6px 9px}}
