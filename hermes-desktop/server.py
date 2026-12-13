@@ -265,8 +265,9 @@ async def startup(app, sample=None):
     token=secrets.token_urlsafe(36)
     LOCAL=await start(token,EXTENSION_ID)
     switches=install_local_panel(sample,token)
+    if sample is not None: switches.extend(["--host-resolver-rules=MAP msw-fixture.test 127.0.0.1","--no-proxy-server"])
     cmds=[["Xvfb",":99","-screen","0","1280x800x24","-nolisten","tcp"],["openbox"],
-          ["chromium","--no-sandbox","--disable-dev-shm-usage","--disable-gpu","--no-first-run","--disable-background-networking","--disable-sync","--remote-debugging-address=127.0.0.1","--remote-debugging-port=9222","--user-data-dir="+PROFILE.name,"--window-size=1100,720",*switches,"--disable-default-apps","--disable-component-update","--disable-features=BackForwardCache,Prerender2,OptimizationHints","--num-raster-threads=1","--disk-cache-size=8388608","--media-cache-size=4194304","--window-position=0,0","about:blank"]]
+          ["chromium","--no-sandbox","--force-prefers-reduced-motion","--disable-dev-shm-usage","--disable-gpu","--no-first-run","--disable-background-networking","--disable-sync","--remote-debugging-address=127.0.0.1","--remote-debugging-port=9222","--user-data-dir="+PROFILE.name,"--window-size=1100,720",*switches,"--disable-default-apps","--disable-component-update","--disable-features=BackForwardCache,Prerender2,OptimizationHints","--num-raster-threads=1","--disk-cache-size=8388608","--media-cache-size=4194304","--window-position=0,0","about:blank"]]
     for cmd in cmds:
         PROCS.append(await spawn(cmd))
         await asyncio.sleep(1)

@@ -49,6 +49,7 @@ export async function mountDesktopTools({get,attach,stop,status,api,open}) {
     const target=await chrome.tabs.get(id);
     if(!web(target))throw Error('Wybrana karta jest niedostępna.');
     const here=await chrome.tabs.getCurrent();
+    if(here&&!here.active)await chrome.tabs.update(here.id,{active:true});
     if(here && pinned!==id){
       if(tool!=='tab_snapshot')throw Error('Najpierw wybierz „Odczytaj kartę”.');
       sessionStorage.setItem('mswRead',JSON.stringify({id,url:target.url,at:Date.now()}));
@@ -62,14 +63,15 @@ export async function mountDesktopTools({get,attach,stop,status,api,open}) {
       document.querySelector('#browserControlScopeInput').value='this-tab';
       await attach();
     }
-    const after=await status();
-    if(!after?.leasedTabIds?.includes(id)||!after.connected)throw Error('Nie udało się podłączyć karty. Sprawdź połączenie w ustawieniach.');
+    let after=await status();
+    for(let i=0;i<8&&!after?.connected;i++){await new Promise(r=>setTimeout(r,260));after=await status()}
+    if(!after?.leasedTabIds?.includes(id)||!after.connected)throw Error('Nie udało się podłączyć karty. '+(after?.lastConnectFailure?.reason||(after?.connected?'Brak przypisania':'Brak połączenia')));
     if(after.leasedTabIds.length!==1)throw Error('Wybierz jedną kartę do sterowania.');
     active=true;
     q('#state').textContent='Karta podłączona · bez czatu AI';
     if(tool==='tab_click'||tool==='tab_type')pane.hidden=true;
     const r=await api('/msw/read',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:get().sessionId,tool,...extra})});
-    if(!r.ok)throw Error('Błąd narzędzia ('+r.status+'). Sprawdź kartę i numer elementu.');
+    if(!r.ok){const d=await r.json().catch(()=>({}));throw Error('Błąd narzędzia ('+r.status+'). '+(d.error||'Sprawdź kartę.'))}
     const data=await r.json(),v=data.result??data;
     return typeof v==='string'?v:v?.text??JSON.stringify(v,null,2);
   };

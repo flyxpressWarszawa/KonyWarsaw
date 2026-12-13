@@ -75,7 +75,7 @@ await startMSW({els,addMessage,remember:record=>messages.push(record),clear:()=>
     main+="""
 import {mountDesktopTools} from './msw-tools.mjs';
 await mountDesktopTools({get:()=>settings, attach:enableBrowserControl,
-  stop:detachBrowserControl, status:refreshBrowserControlStatus, api:apiFetch,
+  stop:detachBrowserControl, status:()=>browserControlMessage('HERMES_CONTROLLER_STATUS'), api:apiFetch,
   open:()=>openSettingsDialog({pane:'connections'})});
 """
     (dest/'sidepanel.js').write_text(main)

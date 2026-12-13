@@ -24,6 +24,51 @@ async def main():
         value=result.get('result',{}).get('value')
         if value!='pass': raise RuntimeError('Panel smoke test failed: '+str(value))
         print('MSW full 0.4.2 OK: Chromium, 13 permissions, service worker, Polish UI, anonymous access refused')
+        from aiohttp import web
+        site=web.Application()
+        async def fixture_page(request):
+            return web.Response(text='<!doctype html><title>MSW Fixture</title><h1>Rzeka Testowa</h1><a href="#end">Zobacz opis</a><p style="height:2200px">Serwis testowy</p><p id="end">Koniec</p>',content_type='text/html')
+        site.router.add_get('/',fixture_page)
+        runner=web.AppRunner(site)
+        await runner.setup()
+        await web.TCPSite(runner,'127.0.0.1',8890).start()
+
+        async def evaluate(target,expr):
+            try:
+                v=await server.cdp(target,'Runtime.evaluate',{'expression':expr,'awaitPromise':True,'returnByValue':True})
+                return v.get('result',{}).get('value')
+            except (ValueError,TimeoutError,OSError):
+                return None
+        target=await server.cdp(panel,'Target.createTarget',{'url':'http://msw-fixture.test:8890/'})
+        for _ in range(30):
+            await asyncio.sleep(.2)
+            page=next((p for p in await server.tabs() if p['id']==target['targetId']),None)
+            if page and page['title']=='MSW Fixture':break
+        else:raise RuntimeError('Fixture unavailable')
+        root="document.querySelector('#msw-tools')?.shadowRoot"
+        for _ in range(30):
+            await asyncio.sleep(.25)
+            if await evaluate(panel,root+".querySelector('#tabs').value"):break
+        await evaluate(panel,root+".querySelector('#read').click()")
+        reason=''
+        for i in range(60):
+            await asyncio.sleep(.4)
+            reason=await evaluate(panel,root+".querySelector('pre').innerText.slice(0,1200)") or ''
+            if 'Rzeka Testowa' in reason:break
+            if reason and 'Łączenie' not in reason:break
+        if 'Rzeka Testowa' not in reason:
+            print('Isolated fixture read failed',reason[:330])
+            raise RuntimeError('Browser read failed')
+        print('Original companion and Chromium read the isolated page via WebSocket')
+        await evaluate(panel,root+".querySelector('#down').click()")
+        for i in range(25):
+            await asyncio.sleep(.4)
+            if await evaluate(page,'scrollY>0'):break
+        else:
+            print('Scroll response',await evaluate(panel,root+".querySelector('pre').innerText.slice(0,140)"))
+            raise RuntimeError('Browser scroll failed')
+        print('Original companion scrolled the isolated page')
+        await runner.cleanup()
     finally:
         await server.cleanup(None)
 if __name__=='__main__':asyncio.run(main())
