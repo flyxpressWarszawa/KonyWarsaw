@@ -6,6 +6,7 @@ from aiohttp import web, ClientSession, ClientTimeout, WSMsgType
 SECRET=os.environ.get('DESKTOP_SECRET','')
 COOKIE=hmac.new(SECRET.encode(),b'hermes-desktop-session',hashlib.sha256).hexdigest()
 PROCS=[]
+TICKETS={}
 PORT=int(os.environ.get('PORT','10000'))
 LOGIN='''<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Okno Hermesa</title><style>body{font:18px system-ui;background:#102e29;color:#fff;max-width:560px;margin:12vh auto;padding:24px}input,button{box-sizing:border-box;font:inherit;width:100%;padding:14px;margin:10px 0;border-radius:8px}button{background:#ddecab}p{line-height:1.6}</style><h1>Przeglądarka Hermesa</h1><p>Prywatne okno Chromium. Na darmowym serwerze dane sesji mogą zniknąć po ponownym uruchomieniu.</p><form method="post" action="/session"><label>Klucz dostępu<input name="secret" type="password" autocomplete="off" required></label><button>Otwórz okno</button></form></html>'''
 
@@ -20,7 +21,7 @@ def same_origin(request):
 @web.middleware
 async def gate(request,handler):
     if not same_origin(request): raise web.HTTPForbidden()
-    if request.path not in ('/health','/session','/') and not authorized(request): raise web.HTTPUnauthorized()
+    if request.path not in ('/health','/session','/launch','/') and not authorized(request): raise web.HTTPUnauthorized()
     try: response=await handler(request)
     except (ValueError,KeyError,TypeError): return web.json_response({'error':'Nieprawidłowe parametry'},status=400)
     response.headers['Cache-Control']='no-store'
@@ -43,6 +44,23 @@ async def session(request):
     if not hmac.compare_digest(str(d.get('secret','')),SECRET): raise web.HTTPUnauthorized()
     r=web.HTTPFound('/vnc.html?autoconnect=1&resize=scale&path=websockify')
     r.set_cookie('hermes_session',COOKIE,secure=True,httponly=True,samesite='Strict',max_age=28800)
+    return r
+
+async def launch(request):
+    value=request.query.get('ticket','')
+    parts=value.split('.')
+    if len(parts)!=3: raise web.HTTPUnauthorized()
+    stamp,nonce,signature=parts
+    if not stamp.isdigit() or len(nonce)!=32 or abs(time.time()-int(stamp))>60: raise web.HTTPUnauthorized()
+    expected=hmac.new(SECRET.encode(),(stamp+'.'+nonce).encode(),hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(signature,expected) or nonce in TICKETS: raise web.HTTPUnauthorized()
+    for key in list(TICKETS):
+        if TICKETS[key]<time.time()-120: del TICKETS[key]
+    TICKETS[nonce]=time.time()
+    r=web.HTTPFound('/vnc.html?autoconnect=1&resize=scale&path=websockify')
+    r.set_cookie('hermes_session',COOKIE,secure=True,httponly=True,samesite='Strict',max_age=28800)
+    r.headers['Referrer-Policy']='no-referrer'
+    r.headers['Cache-Control']='no-store'
     return r
 
 async def tabs():
@@ -127,7 +145,7 @@ async def cleanup(app):
 
 app=web.Application(middlewares=[gate],client_max_size=18000)
 app.router.add_get('/health',health);app.router.add_get('/',home);app.router.add_post('/session',session)
-app.router.add_post('/api',api);app.router.add_get('/websockify',socket)
+app.router.add_get('/launch',launch);app.router.add_post('/api',api);app.router.add_get('/websockify',socket)
 app.router.add_static('/', '/usr/share/novnc/',show_index=False)
 app.on_startup.append(startup);app.on_cleanup.append(cleanup)
 if __name__=='__main__':web.run_app(app,host='0.0.0.0',port=PORT,access_log=None)
