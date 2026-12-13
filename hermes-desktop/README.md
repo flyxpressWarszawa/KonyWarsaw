@@ -9,3 +9,11 @@ Sign in at / using the secret. An HttpOnly Secure SameSite=Strict cookie protect
 Desktop URL after authentication is /vnc.html?autoconnect=1&resize=scale&path=websockify.
 
 No Chrome, Edge or Microsoft proprietary binaries are modified or redistributed. Chromium and noVNC are installed from Debian packages. Internet Explorer is not included.
+
+## Local Hermes Browser Extension
+
+The Docker build verifies the 0.4.2 extension directory against the reviewed SHA-256 tree digest, applies a local MSW profile, and runs a Chromium smoke test. Only the MIT extension from abundantbeing/hermes-browser-extension at a4058fa113269f3b0966abc192aaabb43f91b9a3 is used. No upstream installer, Node dependency installation, remote controller or companion service is required. The upstream license ships with the extension.
+
+The optional MSW_HBE_CATALOG setting contains only the pinned JSON questionnaires. When configured, the first tab is the extension. Press Alt+H in the desktop to open the side panel, or use the context menu on a manually highlighted passage of an eligible HTTPS page. Input stays local. It is a questionnaire assistant, with no connection to a generative gateway. Existing authorized Hermes desktop calls can use the tab. Pages are never collected automatically. No debugger, file, download, network request interception or all-site permission is granted to the extension.
+
+Remove the catalog setting and restart to restore the original start page with extensions disabled. Previous desktop revision 9c92c8c89ba86675f182141de2e8cf8bd1209103. Keep credentials and private data out of this repository.

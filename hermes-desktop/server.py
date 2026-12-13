@@ -143,7 +143,7 @@ BRIDGE_LOCK=asyncio.Lock()
 SHOT_LOCK=asyncio.Lock()
 
 async def spawn(cmd):
-    return await asyncio.create_subprocess_exec(*cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
+    return await asyncio.create_subprocess_exec(*cmd,env={k:v for k,v in os.environ.items() if k not in ('DESKTOP_SECRET','MSW_HBE_CATALOG')},stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
 
 async def stop(group):
     children=group[:]
@@ -211,10 +211,38 @@ async def bridge_socket(request):
             await asyncio.gather(*jobs,return_exceptions=True)
     return client
 
-async def startup(app):
+EXTENSION_URL="chrome-extension://lpkkeabhgbkcknfkpoljiadonjicccjg/sidepanel.html"
+CATALOG_SHA="dd6466acc2f2c0e0d825a141efcceab16a0677a83b29a237e2d32021611a4030"
+def install_local_panel(sample=None):
+    # No access keys, profile files or user submissions in the extension.
+    import shutil
+    raw=os.environ.pop('MSW_HBE_CATALOG','') if sample is None else sample
+    if not raw:
+        return ["--disable-extensions"]
+    if sample is None and hashlib.sha256(raw.encode()).hexdigest()!=CATALOG_SHA:
+        raise ValueError("Invalid MSW questionnaire digest")
+    catalog=json.loads(raw)
+    if len(catalog)!=24: raise ValueError("Incorrect MSW catalog")
+    root=Path(PROFILE.name)/'msw-extension'
+    shutil.copytree('/opt/hermes-extension',root)
+    (root/'msw-catalog.json').write_text(raw,encoding='utf8')
+    return ['--disable-extensions-except='+str(root),'--load-extension='+str(root)]
+
+async def open_panel(page):
+    # Internal startup check only. No caller-supplied URL or script.
+    await cdp(page,'Page.navigate',{'url':EXTENSION_URL})
+    for _ in range(36):
+        await asyncio.sleep(.28)
+        pages=await tabs()
+        if any(p['url']==EXTENSION_URL and p['title']=='Hermes MSW · 0.4.2' for p in pages):
+            return
+    raise RuntimeError('Hermes Browser Extension startup failed')
+
+async def startup(app, sample=None):
     if len(SECRET)<32: raise RuntimeError('DESKTOP_SECRET required')
+    switches=install_local_panel(sample)
     cmds=[["Xvfb",":99","-screen","0","1280x800x24","-nolisten","tcp"],["openbox"],
-          ["chromium","--no-sandbox","--disable-dev-shm-usage","--disable-gpu","--no-first-run","--disable-background-networking","--disable-sync","--remote-debugging-address=127.0.0.1","--remote-debugging-port=9222","--user-data-dir="+PROFILE.name,"--window-size=1100,720","--disable-extensions","--disable-default-apps","--disable-component-update","--disable-features=BackForwardCache,Prerender2,OptimizationHints","--num-raster-threads=1","--disk-cache-size=8388608","--media-cache-size=4194304","--window-position=0,0","about:blank"]]
+          ["chromium","--no-sandbox","--disable-dev-shm-usage","--disable-gpu","--no-first-run","--disable-background-networking","--disable-sync","--remote-debugging-address=127.0.0.1","--remote-debugging-port=9222","--user-data-dir="+PROFILE.name,"--window-size=1100,720",*switches,"--disable-default-apps","--disable-component-update","--disable-features=BackForwardCache,Prerender2,OptimizationHints","--num-raster-threads=1","--disk-cache-size=8388608","--media-cache-size=4194304","--window-position=0,0","about:blank"]]
     for cmd in cmds:
         PROCS.append(await spawn(cmd))
         await asyncio.sleep(1)
@@ -227,6 +255,9 @@ async def startup(app):
         except Exception:
             pages=[]
         if pages:
+            if len(switches)==2:
+                await open_panel(pages[0])
+                return
             if pages[0].get('url')=='about:blank':
                 try:
                     tree=await cdp(pages[0],'Page.getFrameTree')

@@ -1,0 +1,33 @@
+body.msw {color-scheme:light!important;background:#f4f6f4!important;color:#18352f!important;font:16px/1.46 system-ui,sans-serif!important;--text:#18352f;--muted:#51635e}
+body.msw::before,body.msw::after,.msw .message-rail,.msw .message-actions,.msw .message-identity,.msw .message-avatar,.msw [hidden],.msw> :not(.shell){display:none!important}
+.msw main.shell{height:100dvh;width:min(100%,816px);display:grid!important;grid-template-rows:auto minmax(0,1fr) auto;gap:0;max-height:none;padding:0 clamp(12px,4vw,32px);margin:0 auto;overflow:hidden;background:transparent;color:#17352f}
+.msw main .topbar,.msw .msw-submit,.msw .msw-brand{display:flex!important;align-items:center;justify-content:space-between;gap:10px;position:static;background:transparent;border:0;padding:0;height:auto;min-height:0;box-shadow:none}
+.msw main .topbar{padding:14px 0;border-bottom:1px solid #cedbd5}
+.msw .msw-brand{font-size:18px;line-height:1.25;font-weight:760;color:#153d35}
+.msw .msw-brand small{display:block;font-size:10px;letter-spacing:1.3px;color:#4f6b63;margin-top:3px;font-weight:650}
+.msw .msw-brand img{width:38px;height:38px;background:#173e35;border-radius:12px;padding:5px}
+.msw #appScroll{min-height:0;overflow-y:auto;padding:0 2px 16px;display:block;position:static;mask-image:none;scrollbar-width:thin}
+.msw .msw-intro{padding:clamp(16px,5vh,52px) 0 12px}
+.msw .msw-intro h1{margin:13px 0 8px;font-size:clamp(24px,4vw,34px);line-height:1.15;letter-spacing:-.8px;color:#12382f}
+.msw .msw-intro p{margin:0 0 16px;color:#39554d;max-width:59ch;font:inherit}
+.msw .msw-badge{font-size:13px;background:#dcefe2;color:#18583b;padding:5px 11px;border-radius:50px;font-weight:650}
+.msw .msw-samples{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
+.msw .msw-samples button,.msw .msw-reset,.msw .msw-intro select,.msw #composer #sendButton{display:block!important;width:auto;max-width:100%;height:auto;min-height:36px;min-width:0;padding:7px 12px;background:white;color:#134739;border:1px solid #c8d8d0;border-radius:9px;box-shadow:none;cursor:pointer;font:600 14px/1.35 system-ui;text-transform:none;letter-spacing:normal;position:static}
+.msw .msw-intro select{width:100%;max-width:100%;appearance:auto;font-weight:500}
+.msw .msw-samples button:hover,.msw .msw-reset:hover{background:#e0f2e9}
+.msw main .bottom-dock{display:block;background:transparent;position:static;box-shadow:none;border:0;padding:8px 0 12px}
+.msw #composer{border:1px solid #afc6bb;border-radius:16px;padding:12px;display:block;box-shadow:0 3px 12px #153b3010;background:#fff;position:static}
+.msw #composer:focus-within{border-color:#206455;box-shadow:0 0 0 2px #43886a21}
+.msw #composer #promptInput{margin:0;display:block;min-height:58px!important;height:62px!important;max-height:120px!important;width:100%!important;resize:none;box-shadow:none;border:0;outline:0;background:transparent;color:#102e28;position:static;padding:0;font:16px/1.4 system-ui}
+.msw #promptInput::placeholder{color:#657571!important}
+.msw .msw-submit{color:#506a61;font-size:13px}
+.msw #composer #sendButton{background:#104c40;color:white;border:0;padding:10px 18px;transform:none}
+.msw #composer #sendButton:disabled{opacity:.55;cursor:default}
+.msw .msw-note{margin-top:7px;font:13px/1.3 system-ui;color:#52685e}
+.msw #messages{padding:12px 0;display:grid;gap:12px;min-height:0;overflow:visible}
+.msw #messages .message-row,.msw #messages .message{display:block;width:auto;max-width:100%;padding:0;margin:0;background:transparent;box-shadow:none;border:0;opacity:1}
+.msw #messages .message{background:white;color:#193b33;border-radius:14px;padding:14px 16px}
+.msw #messages .message.user{background:#dcefe5}
+.msw #messages .message-content,.msw #messages .message-content *{color:#163831!important;font-size:16px;line-height:1.48;overflow-wrap:anywhere}
+.msw #messages .message-role{display:block;font:bold 12px system-ui;color:#35745d;margin-bottom:4px}
+.msw #messages .message-content :is(p,ul,ol){margin:6px 0}
