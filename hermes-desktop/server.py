@@ -48,6 +48,23 @@ async def session(request):
     r.set_cookie('hermes_session',COOKIE,secure=True,httponly=True,samesite='Strict',max_age=28800)
     return r
 
+def desktop_landing():
+    # Finish the authenticated launch on our own origin. Keep Strict cookie
+    # semantics through the cross-site handoff from the private workroom.
+    nonce=secrets.token_hex(16)
+    target='/vnc.html?autoconnect=1&resize=scale&path=websockify'
+    html="""<!doctype html><html lang="pl"><meta charset="utf-8">
+    <meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Pulpit MSW</title><p>Otwieranie pulpitu Hermesa…</p>
+    <a href="/vnc.html?autoconnect=1&amp;resize=scale&amp;path=websockify">Przejdź do pulpitu</a>
+    <script nonce="%s">history.replaceState(null,'','/');location.replace('%s')</script></html>"""%(nonce,target)
+    r=web.Response(text=html,content_type='text/html')
+    r.headers['Content-Security-Policy']="default-src 'none'; script-src 'nonce-"+nonce+"'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
+    r.headers['Referrer-Policy']='no-referrer'
+    r.headers['Cache-Control']='no-store'
+    r.set_cookie('hermes_session',COOKIE,secure=True,httponly=True,samesite='Strict',max_age=28800)
+    return r
+
 async def launch(request):
     value=request.query.get('ticket','')
     parts=value.split('.')
@@ -59,11 +76,7 @@ async def launch(request):
     for key in list(TICKETS):
         if TICKETS[key]<time.time()-120: del TICKETS[key]
     TICKETS[nonce]=time.time()
-    r=web.HTTPFound('/vnc.html?autoconnect=1&resize=scale&path=websockify')
-    r.set_cookie('hermes_session',COOKIE,secure=True,httponly=True,samesite='Strict',max_age=28800)
-    r.headers['Referrer-Policy']='no-referrer'
-    r.headers['Cache-Control']='no-store'
-    return r
+    return desktop_landing()
 
 async def tabs():
     async with ClientSession(timeout=ClientTimeout(total=12)) as s:
