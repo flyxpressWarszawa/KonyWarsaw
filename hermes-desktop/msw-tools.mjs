@@ -20,7 +20,7 @@ export async function mountDesktopTools({get,attach,stop,status,api,open}) {
   const shell=document.querySelector('main.shell');
   new ResizeObserver(()=>shell.style.height='calc(100dvh - '+host.offsetHeight+'px)').observe(host);
   const pane=q('aside'),output=q('pre'),tabs=q('#tabs');
-  const show=s=>{pane.hidden=false;output.textContent=String(s).slice(0,55000)};
+  const show=s=>{const old=q('aside img');if(old){old.hidden=true;old.removeAttribute('src')}pane.hidden=false;output.textContent=String(s).slice(0,55000)};
   const local=()=>get().gatewayUrl?.replace(/\/$/,'')==='http://127.0.0.1:8642';
   const pinned=Number(new URLSearchParams(location.search).get('tabId'))||0;
   const web=t=>/^https?:\/\//i.test(t?.url||'')&&!!t.id;
@@ -33,6 +33,7 @@ export async function mountDesktopTools({get,attach,stop,status,api,open}) {
     if(rows.some(t=>t.id===saved))tabs.value=String(saved);
     else if(rows.length===1&&!pinned)tabs.value=String(rows[0].id);
     if(!active)q('#state').textContent=local()?'Narzędzia lokalne · bez czatu AI':'Panel Hermesa';
+    const extras=q('#advanced');if(extras)extras.hidden=!local();
   };
   q('#refresh').onclick=refresh;
   for(const ev of [chrome.tabs.onCreated,chrome.tabs.onRemoved,chrome.tabs.onUpdated]){
@@ -95,11 +96,106 @@ export async function mountDesktopTools({get,attach,stop,status,api,open}) {
   await refresh();
   q('#forms').hidden=!(await fetch(chrome.runtime.getURL('msw-catalog.json')).catch(()=>null))?.ok;
   document.documentElement.dataset.mswReady='1';
+  // Native tool schemas come from the pinned plugin. No page or model text is executed.
+  const names={
+    tab_snapshot:'Odczytaj stronę',tab_screenshot:'Zrzut ekranu',tab_list:'Lista kart',
+    tab_activate:'Pokaż kartę',tab_create:'Utwórz kartę',tab_close:'Zamknij kartę',
+    tab_group:'Zgrupuj karty',tab_ungroup:'Rozgrupuj karty',tab_navigate:'Przejdź do adresu',
+    tab_back:'Wstecz',tab_scroll:'Przewiń',tab_scroll_to:'Przewiń do elementu',
+    tab_click:'Kliknij',tab_drag:'Przeciągnij',tab_fill:'Wypełnij pole',tab_hover:'Wskaż element',
+    tab_press:'Naciśnij klawisz',tab_select:'Wybierz opcję',tab_type:'Wpisz tekst',tab_batch:'Seria akcji',
+    browser_context_status:'Stan kontekstu',browser_get_context:'Pobierz kontekst',
+    browser_clear_context:'Wyczyść kontekst',browser_event_log:'Dziennik zdarzeń',
+    browser_control_status:'Stan sterowania',browser_context_journal:'Historia kontekstu',
+    browser_text_utility:'Narzędzia tekstowe'
+  };
+  const labels={context_id:'Identyfikator kontekstu',action:'Operacja',text:'Tekst',compare_text:'Tekst porównawczy',
+    tab_id:'Numer karty',tab_ids:'Numery kart',limit:'Limit',url:'Adres HTTPS',actions:'Lista akcji JSON',
+    full:'Pełna treść',clear:'Wyczyść pole',stop_on_error:'Przerwij przy błędzie',ref:'Element',to_ref:'Cel',
+    key:'Klawisz',modifiers:'Klawisze dodatkowe',direction:'Kierunek',amount:'Piksele',value:'Wartość'};
+  const row=document.createElement('section');
+  row.id='advanced';row.style.marginTop='10px';
+  row.innerHTML='<select id="tools" aria-label="Narzędzia wtyczki"><option value="">Wszystkie narzędzia</option></select><section id="fields"></section><button id="run" hidden>Wykonaj</button>';
+  const pic=document.createElement('img');
+  pic.style.maxWidth='100%';pic.alt='Zrzut podłączonej karty';pic.hidden=true;
+  output.before(row);output.after(pic);
+  const pick=q('#tools'),fields=q('#fields'),launch=q('#run');
+  let schemas=[];
+  const fillTools=async()=>{
+    row.hidden=!local();
+    if(row.hidden||schemas.length)return;
+    const res=await api('/msw/tools');
+    if(!res.ok)return;
+    schemas=(await res.json()).tools;
+    pick.options[0].textContent='Wszystkie narzędzia ('+schemas.length+')';
+    for(const key of Object.keys(names)){
+      if(schemas.some(s=>s.name===key))pick.add(new Option(names[key],key));
+    }
+  };
+  const inputs=new Map();
+  pick.onchange=()=>{
+    inputs.clear();fields.replaceChildren();launch.hidden=!pick.value;
+    if(!pick.value)return;
+    const schema=schemas.find(s=>s.name===pick.value);
+    for(const [key,p] of Object.entries(schema.parameters.properties||{})){
+      if(key==='modifiers')continue;
+      const wrap=document.createElement('label');
+      wrap.textContent=(labels[key]||key)+(schema.parameters.required?.includes(key)?' * ':' ');
+      const options=p.enum||(p.type==='boolean'?['tak','nie']:null);
+      const input=document.createElement(options?'select':'input');
+      if(key==='key')p.description='Enter, Tab, Escape, Home, End, PageUp, PageDown, Space, Backspace, Delete lub strzałki';
+      if(options){
+        input.add(new Option('—',''));
+        for(const val of options)input.add(new Option(val,val));
+      }else{
+        if(['integer','number'].includes(p.type))input.type='number';
+        input.style.width=(key==='url'||key==='actions'||key==='text')?'18em':'7em';
+        input.placeholder=({tab_ids:'12, 15',modifiers:'Shift',ref:'@e1',to_ref:'@e2',key:'Enter',url:'https://…',actions:'[{"action":"scroll","direction":"down"}]'})[key]||'';
+        input.autocomplete='off';
+      }
+      input.title=p.description||key;
+      inputs.set(key,{p,input});wrap.append(input);fields.append(wrap);
+    }
+  };
+  launch.onclick=async()=>{
+    const tool=pick.value;
+    if(!tool||!local()||launch.disabled)return;
+    const args={};
+    try{
+      launch.disabled=true;
+      for(const [key,{input,p}] of inputs){
+        const s=input.value;
+        if(!s)continue;
+        if(p.type==='integer'||p.type==='number')args[key]=Number(s);
+        else if(p.type==='boolean')args[key]=s==='tak';
+        else if(key==='actions')args[key]=JSON.parse(s);
+        else if(p.type==='array')args[key]=s.split(',').map(v=>key==='tab_ids'?Number(v):v.trim());
+        else args[key]=s;
+      }
+      if(tool.startsWith('tab_')){
+        const state=await status();
+        if(!state?.connected||!state.leasedTabIds?.length)throw Error('Najpierw wybierz kartę i wciśnij „Odczytaj kartę”.');
+        if(inputs.has('tab_id')&&!args.tab_id&&state.leasedTabIds.includes(Number(tabs.value)))args.tab_id=Number(tabs.value);
+        pane.hidden=true;
+      }
+      const res=await api('/msw/tools',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:get().sessionId,tool,args})});
+      const data=await res.json().catch(()=>({}));
+      if(!res.ok)throw Error('Operacja niedostępna ('+(data.error||res.status)+'). Sprawdź połączenie i pola oznaczone gwiazdką.');
+      const v=data.result;
+      const src=v?.dataUrl||v?.image||v?.data_url||v?.image_data_url||v?.screenshot;
+      if(typeof src==='string'&&src.startsWith('data:image/png;base64,')){
+        show('Zrzut karty');pic.src=src;pic.hidden=false;
+      }else show(typeof v==='string'?v:JSON.stringify(v,null,2));
+      await refresh();
+    }catch(e){show(e instanceof SyntaxError?'Sprawdź format JSON listy akcji.':e.message)}
+    finally{launch.disabled=false}
+  };
+  void fillTools().catch(()=>{row.hidden=true});
   const raw=sessionStorage.getItem('mswRead');
   sessionStorage.removeItem('mswRead');
   if(raw){
     const pending=JSON.parse(raw);
-    if(pinned===pending.id&&pinned===Number(tabs.value)&&Date.now()-pending.at<60000&&(await chrome.tabs.get(pinned)).url===pending.url)await run(q('#read'),'tab_snapshot');
+    if(pinned===pending.id&&pinned===Number(tabs.value)&&Date.now()-pending.at<180000&&(await chrome.tabs.get(pinned)).url===pending.url)await run(q('#read'),'tab_snapshot');
     else show('Strona się zmieniła. Wybierz ją ponownie.');
   }
 }

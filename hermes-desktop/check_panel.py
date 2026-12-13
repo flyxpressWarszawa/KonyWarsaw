@@ -68,6 +68,22 @@ async def main():
             print('Scroll response',await evaluate(panel,root+".querySelector('pre').innerText.slice(0,140)"))
             raise RuntimeError('Browser scroll failed')
         print('Original companion scrolled the isolated page')
+        # Verify the schema menu and the extended route through actual form controls.
+        tools=await evaluate(panel,root+".querySelector('#tools').options.length")
+        if tools!=28:raise RuntimeError('Expected a prompt and 27 plugin actions, got '+str(tools))
+        await evaluate(panel,"""(()=>{const root=document.querySelector('#msw-tools').shadowRoot;
+          const select=root.querySelector('#tools');select.value='tab_snapshot';select.onchange();
+          root.querySelector('pre').textContent='';
+          root.querySelector('#run').click();
+        })()""")
+        for _ in range(35):
+            await asyncio.sleep(.35)
+            message=await evaluate(panel,root+".querySelector('pre').innerText.slice(0,1000)") or ''
+            if 'Rzeka Testowa' in message or 'Serwis testowy' in message or 'Koniec' in message:break
+        else:
+            print('Advanced tool response',message[:90])
+            raise RuntimeError('Advanced tools failed')
+        print('27 local tool forms ready, real snapshot via advanced tools OK')
         await runner.cleanup()
     finally:
         await server.cleanup(None)
