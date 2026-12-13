@@ -2,6 +2,7 @@
 WordPress owns admission, persistence and application of priority candidates.
 """
 import json
+import os
 import threading
 import time
 import gateway
@@ -9,6 +10,7 @@ import codeforge
 import advisory
 import hf_bridge
 import leadtriage
+import claude_skills
 
 BaseRuntime = gateway.ModelRuntime
 
@@ -20,6 +22,8 @@ class AutonomousRuntime(BaseRuntime):
         self.polish_triage_proof = None
         self.hf_search_proof = None
         self.hf_bridge = hf_bridge.HuggingFaceBridge()
+        self.claude_skills = claude_skills.Catalog()
+        print(json.dumps({'event': 'msw_claude_skills_boot', **self.claude_skills.status()}), flush=True)
 
     def _check_hf_bridge(self):
         verified = self.hf_bridge.verify()
@@ -35,6 +39,8 @@ class AutonomousRuntime(BaseRuntime):
                 print(json.dumps({'event':'huggingface_search_check','verified':False}), flush=True)
 
     def start(self):
+        # The llama.cpp subprocess does not need the private procedure pack.
+        os.environ.pop(claude_skills.ENV, None)
         threading.Thread(target=self._check_hf_bridge, daemon=True).start()
         super().start()
         if not self.ready:
@@ -74,6 +80,9 @@ class AutonomousRuntime(BaseRuntime):
             print(json.dumps({'event':'lead_triage_polish_self_test_failed'}), flush=True)
 
     def _generate(self, prompt, maximum=64):
+        lookup = self.claude_skills.dispatch(prompt)
+        if lookup is not None:
+            return lookup
         if prompt.startswith(leadtriage.PREFIX):
             try:
                 result = leadtriage.generate(self, prompt)
@@ -127,6 +136,7 @@ class AutonomousRuntime(BaseRuntime):
 
     def status(self):
         d = super().status()
+        d['claude_skills'] = self.claude_skills.status()
         d.update({'version':'0.3.0','code_candidate_generation':True,
             'code_domain':'one_constrained_priority_function',
             'code_self_test':self.code_proof,'server_source_auto_overwrite':False,
