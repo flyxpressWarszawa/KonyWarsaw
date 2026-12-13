@@ -211,86 +211,85 @@ async def bridge_socket(request):
             await asyncio.gather(*jobs,return_exceptions=True)
     return client
 
-EXTENSION_URL="chrome-extension://lpkkeabhgbkcknfkpoljiadonjicccjg/sidepanel.html"
+EXTENSION_ID='lpkkeabhgbkcknfkpoljiadonjicccjg'
+BASE='chrome-extension://'+EXTENSION_ID+'/'
+EXTENSION_URL=BASE+'sidepanel.html?panel=global'
 CATALOG_SHA="dd6466acc2f2c0e0d825a141efcceab16a0677a83b29a237e2d32021611a4030"
-def install_local_panel(sample=None):
-    # No access keys, profile files or user submissions in the extension.
+LOCAL=None
+
+def install_local_panel(sample,token):
     import shutil
-    raw=os.environ.pop('MSW_HBE_CATALOG','') if sample is None else sample
-    if not raw:
-        return ["--disable-extensions"]
-    if sample is None and hashlib.sha256(raw.encode()).hexdigest()!=CATALOG_SHA:
-        raise ValueError("Invalid MSW questionnaire digest")
-    catalog=json.loads(raw)
-    if len(catalog)!=24: raise ValueError("Incorrect MSW catalog")
     root=Path(PROFILE.name)/'msw-extension'
     shutil.copytree('/opt/hermes-extension',root)
-    (root/'msw-catalog.json').write_text(raw,encoding='utf8')
+    raw=os.environ.pop('MSW_HBE_CATALOG','') if sample is None else sample
+    if raw and (sample is not None or hashlib.sha256(raw.encode()).hexdigest()==CATALOG_SHA):
+        if len(json.loads(raw))==24:
+            (root/'msw-catalog.json').write_text(raw,encoding='utf8')
+    (root/'boot.js').write_text('globalThis.MSW_BOOT_TOKEN='+json.dumps(token)+';')
     return ['--disable-extensions-except='+str(root),'--load-extension='+str(root)]
 
 async def open_panel(page):
-    # Internal startup check only. No caller-supplied URL or script.
+    # Load a private extension document in the fresh profile. No URL carries a credential.
     await asyncio.sleep(1)
     for attempt in range(3):
         try:
-            nav=await cdp(page,'Page.navigate',{'url':EXTENSION_URL})
+            nav=await cdp(page,'Page.navigate',{'url':BASE+'msw-init.html'})
             if nav and nav.get('errorText'):
-                print("Retrying registration of local extension",attempt+1)
                 await asyncio.sleep(2+attempt)
                 continue
         except (TimeoutError,OSError,ValueError):
             pass
-        for _ in range(30):
+        for _ in range(65):
             await asyncio.sleep(.55)
             try:
-                pages=await tabs()
-            except (OSError,TimeoutError):
+                current=next((p for p in await tabs() if p['id']==page['id']),None)
+                if not current: continue
+                if current['title'].startswith('MSW init error'):
+                    print(current['title'][:50]);break
+                if current['url']!=EXTENSION_URL:continue
+                ready=await cdp(current,'Runtime.evaluate',{'expression':"document.documentElement.dataset.mswReady==='1'",'returnByValue':True})
+                if ready.get('result',{}).get('value'):
+                    (Path(PROFILE.name)/'msw-extension'/'boot.js').unlink(missing_ok=True)
+                    await cdp(current,'Page.bringToFront')
+                    print('MSW full browser panel ready')
+                    return
+            except (OSError,TimeoutError,ValueError):
                 continue
-            if any(p['url']==EXTENSION_URL and p['title']=='Hermes MSW · 0.4.2' for p in pages):
-                print('MSW local panel ready')
-                return
         print('Panel not ready on pass',attempt+1)
     raise RuntimeError('Hermes Browser Extension startup failed')
 
 async def startup(app, sample=None):
     if len(SECRET)<32: raise RuntimeError('DESKTOP_SECRET required')
-    switches=install_local_panel(sample)
+    global LOCAL
+    from local_bridge import start
+    token=secrets.token_urlsafe(36)
+    LOCAL=await start(token,EXTENSION_ID)
+    switches=install_local_panel(sample,token)
     cmds=[["Xvfb",":99","-screen","0","1280x800x24","-nolisten","tcp"],["openbox"],
           ["chromium","--no-sandbox","--disable-dev-shm-usage","--disable-gpu","--no-first-run","--disable-background-networking","--disable-sync","--remote-debugging-address=127.0.0.1","--remote-debugging-port=9222","--user-data-dir="+PROFILE.name,"--window-size=1100,720",*switches,"--disable-default-apps","--disable-component-update","--disable-features=BackForwardCache,Prerender2,OptimizationHints","--num-raster-threads=1","--disk-cache-size=8388608","--media-cache-size=4194304","--window-position=0,0","about:blank"]]
     for cmd in cmds:
         PROCS.append(await spawn(cmd))
         await asyncio.sleep(1)
-    # Wait for Chromium before accepting requests. A local welcome page leaves
-    # room for the first working tab without loading a search provider at boot.
-    for _ in range(25):
+    # Wait for a real tab before loading the profile.
+    for _ in range(60):
         if any(p.returncode is not None for p in PROCS): break
         try:
             pages=await asyncio.wait_for(tabs(),1)
         except Exception:
             pages=[]
-        if pages:
-            if len(switches)==2:
-                await open_panel(pages[0])
-                return
-            if pages[0].get('url')=='about:blank':
-                try:
-                    tree=await cdp(pages[0],'Page.getFrameTree')
-                    welcome="""<!doctype html><html lang="pl"><meta charset="utf-8"><title>MSW · Start</title>
-                    <style>body{background:#f1f6f5;color:#173c39;font:21px/1.5 system-ui;margin:9% auto;width:75%}
-                    strong{color:#186148}h1{font-size:42px;letter-spacing:-1px;margin-bottom:16px}
-                    a{color:#165a48}p{max-width:54ch}small{color:#476663}</style>
-                    <strong>MSW / Hermes</strong><h1>Przeglądarka jest gotowa</h1>
-                    <p>Wpisz publiczny adres w pasku nad kartą lub wybierz „Wznów pracę”. Możesz też otworzyć <a href="https://www.google.com/" rel="noreferrer">wyszukiwarkę Google</a> w tej karcie.</p>
-                    <small>To wspólne okno. Dane logowania zachowaj w prywatnym sejfie.</small></html>"""
-                    await cdp(pages[0],'Page.setDocumentContent',{'frameId':tree['frameTree']['frame']['id'],'html':welcome})
-                except Exception:
-                    pass
+        page=next((p for p in pages if p.get('url')=='about:blank'),None)
+        if page:
+            await open_panel(page)
             return
         await asyncio.sleep(.35)
     await stop(PROCS)
     raise RuntimeError('Chromium unavailable at startup')
 
 async def cleanup(app):
+    global LOCAL
+    if LOCAL is not None:
+        await LOCAL.cleanup()
+        LOCAL=None
     await stop(BRIDGE)
     await stop(PROCS)
     # Chromium helpers can finish writing Preferences after their parent exits.

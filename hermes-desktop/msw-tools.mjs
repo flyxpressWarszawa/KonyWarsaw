@@ -1,0 +1,103 @@
+// Extra controls for a full-page panel running beside the local MSW companion.
+// Session keys never enter the UI or URLs. Only a person can pick a tab to control.
+export async function mountDesktopTools({get,attach,stop,status,api,open}) {
+  const host=document.createElement('div');
+  host.id='msw-tools';
+  const root=host.attachShadow({mode:'open'});
+  root.innerHTML='<style>'+
+    ':host{display:block;position:relative;z-index:5;color:#e9f8ef;background:#123c38;font:13px/1.4 system-ui}*{box-sizing:border-box}'+
+    'nav,section{display:flex;align-items:center;gap:7px;flex-wrap:wrap}nav{padding:8px 12px}b{letter-spacing:.08em}small{color:#c6e9dc;font-size:12px;margin-right:auto}'+
+    'button,select,input,a{border:1px solid #729890;background:#1e524c;color:#fff;font:inherit;border-radius:6px;padding:5px 9px;text-decoration:none;cursor:pointer;max-width:100%}'+
+    'button:hover,a:hover{background:#336f68}button:disabled{opacity:.55;cursor:wait}select{flex:1;min-width:140px;max-width:330px}input{background:white;color:#163d36;cursor:text}'+
+    '#read{background:#d7efac;color:#163e34;font-weight:650}aside{position:absolute;top:100%;left:0;right:0;max-height:56vh;overflow:auto;background:#f2faf6;color:#183d36;padding:12px 16px;box-shadow:0 6px 14px #0003;border-bottom:1px solid #a3bfb4}'+
+    'pre{font:13px/1.45 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0 0}#ref{width:7em}#value{flex:1;min-width:10em}[hidden]{display:none!important}'+
+    '</style><nav><b>MSW</b><small id="state">Łączenie…</small><select id="tabs" aria-label="Karta do podłączenia"></select><button id="refresh" title="Odśwież listę kart">↻</button>'+
+    '<button id="read">Odczytaj kartę</button><button id="more">Sterowanie</button><a id="forms" href="msw-dispatch.html" target="_blank" rel="noopener" hidden>Zgłoszenia</a><button id="gateway">Połącz AI</button></nav>'+
+    '<aside hidden><section><button id="close">Zwiń</button><button id="list">Lista kart</button><button id="up">W górę</button><button id="down">W dół</button><button id="off">Odłącz</button>'+
+    '<input id="ref" placeholder="@e1" aria-label="Numer elementu" maxlength="18"><button id="click">Kliknij</button><input id="value" placeholder="Tekst do wpisania" aria-label="Tekst do wpisania" maxlength="240" autocomplete="off"><button id="type">Wpisz</button></section><pre role="status"></pre></aside>';
+  document.body.prepend(host);
+  const q=s=>root.querySelector(s);
+  const shell=document.querySelector('main.shell');
+  new ResizeObserver(()=>shell.style.height='calc(100dvh - '+host.offsetHeight+'px)').observe(host);
+  const pane=q('aside'),output=q('pre'),tabs=q('#tabs');
+  const show=s=>{pane.hidden=false;output.textContent=String(s).slice(0,55000)};
+  const local=()=>get().gatewayUrl?.replace(/\/$/,'')==='http://127.0.0.1:8642';
+  const pinned=Number(new URLSearchParams(location.search).get('tabId'))||0;
+  const web=t=>/^https?:\/\//i.test(t?.url||'')&&!!t.id;
+  let active=false;
+  const refresh=async()=>{
+    const saved=Number(tabs.value)||pinned;
+    const rows=(await chrome.tabs.query({currentWindow:true})).filter(web);
+    tabs.replaceChildren(new Option(rows.length?'Wybierz kartę…':'Otwórz stronę w kolejnej karcie',''));
+    for(const t of rows)tabs.add(new Option((t.title||new URL(t.url).hostname).slice(0,70),String(t.id)));
+    if(rows.some(t=>t.id===saved))tabs.value=String(saved);
+    else if(rows.length===1&&!pinned)tabs.value=String(rows[0].id);
+    if(!active)q('#state').textContent=local()?'Narzędzia lokalne · bez czatu AI':'Panel Hermesa';
+  };
+  q('#refresh').onclick=refresh;
+  for(const ev of [chrome.tabs.onCreated,chrome.tabs.onRemoved,chrome.tabs.onUpdated]){
+    ev.addListener(()=>{clearTimeout(host.timer);host.timer=setTimeout(refresh,300)});
+  }
+  q('#close').onclick=()=>{pane.hidden=true};
+  q('#more').onclick=()=>{if(!pane.hidden)pane.hidden=true;else show(output.textContent||'Otwórz stronę w nowej karcie i wybierz „Odczytaj kartę”. Przy klikaniu i wpisywaniu użyj identyfikatora elementu z odczytu. Potwierdzaj działania w panelu Hermesa.')};
+  q('#gateway').onclick=()=>{pane.hidden=true;open()};
+  q('#off').onclick=async()=>{await stop();active=false;await refresh();show('Sterowanie wyłączone.')};
+  const invoke=async(tool,extra={})=>{
+    if(!local())throw Error('Dla innego połączenia użyj narzędzi w panelu Hermesa.');
+    const id=Number(tabs.value);
+    if(!id)throw Error('Otwórz stronę w drugiej karcie tego okna i wybierz ją na liście u góry.');
+    const target=await chrome.tabs.get(id);
+    if(!web(target))throw Error('Wybrana karta jest niedostępna.');
+    const here=await chrome.tabs.getCurrent();
+    if(here && pinned!==id){
+      if(tool!=='tab_snapshot')throw Error('Najpierw wybierz „Odczytaj kartę”.');
+      sessionStorage.setItem('mswRead',JSON.stringify({id,url:target.url,at:Date.now()}));
+      location.replace('sidepanel.html?panel=tab&tabId='+id);
+      return;
+    }
+    if(!here&&!target.active)throw Error('Najpierw otwórz wybraną kartę lub użyj głównego okna Hermesa.');
+    const before=await status();
+    if(!before?.leasedTabIds?.includes(id)||!before.connected){
+      if(tool!=='tab_snapshot')throw Error('Najpierw wybierz „Odczytaj kartę”.');
+      document.querySelector('#browserControlScopeInput').value='this-tab';
+      await attach();
+    }
+    const after=await status();
+    if(!after?.leasedTabIds?.includes(id)||!after.connected)throw Error('Nie udało się podłączyć karty. Sprawdź połączenie w ustawieniach.');
+    if(after.leasedTabIds.length!==1)throw Error('Wybierz jedną kartę do sterowania.');
+    active=true;
+    q('#state').textContent='Karta podłączona · bez czatu AI';
+    if(tool==='tab_click'||tool==='tab_type')pane.hidden=true;
+    const r=await api('/msw/read',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:get().sessionId,tool,...extra})});
+    if(!r.ok)throw Error('Błąd narzędzia ('+r.status+'). Sprawdź kartę i numer elementu.');
+    const data=await r.json(),v=data.result??data;
+    return typeof v==='string'?v:v?.text??JSON.stringify(v,null,2);
+  };
+  async function run(btn,name,extra={}){
+    if(btn.disabled)return;
+    btn.disabled=true;
+    show('Łączenie z kartą…');
+    try{const answer=await invoke(name,extra);if(answer!==undefined)show(answer)}
+    catch(e){show(e.message)}
+    finally{btn.disabled=false}
+  }
+  for(const [id,name] of Object.entries({read:'tab_snapshot',up:'scroll_up',down:'scroll_down',list:'tab_list',click:'tab_click',type:'tab_type'})){
+    const btn=q('#'+id);
+    btn.onclick=()=>{
+      const args={};
+      if(id==='click'||id==='type')args.ref=q('#ref').value.trim();
+      if(id==='type'){args.text=q('#value').value;q('#value').value=''}
+      void run(btn,name,args);
+    };
+  }
+  await refresh();
+  q('#forms').hidden=!(await fetch(chrome.runtime.getURL('msw-catalog.json')).catch(()=>null))?.ok;
+  document.documentElement.dataset.mswReady='1';
+  const raw=sessionStorage.getItem('mswRead');
+  sessionStorage.removeItem('mswRead');
+  if(raw){
+    const pending=JSON.parse(raw);
+    if(pinned===pending.id&&pinned===Number(tabs.value)&&Date.now()-pending.at<60000&&(await chrome.tabs.get(pinned)).url===pending.url)await run(q('#read'),'tab_snapshot');
+    else show('Strona się zmieniła. Wybierz ją ponownie.');
+  }
+}

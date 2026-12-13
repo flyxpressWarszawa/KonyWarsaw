@@ -10,10 +10,10 @@ Desktop URL after authentication is /vnc.html?autoconnect=1&resize=scale&path=we
 
 No Chrome, Edge or Microsoft proprietary binaries are modified or redistributed. Chromium and noVNC are installed from Debian packages. Internet Explorer is not included.
 
-## Local Hermes Browser Extension
+## Hermes Browser Extension 0.4.2
 
-The Docker build verifies the 0.4.2 extension directory against the reviewed SHA-256 tree digest, applies a local MSW profile, and runs a Chromium smoke test. Only the MIT extension from abundantbeing/hermes-browser-extension at a4058fa113269f3b0966abc192aaabb43f91b9a3 is used. No upstream installer, Node dependency installation, remote controller or companion service is required. The upstream license ships with the extension.
+The build checks the pinned browser and companion trees from abundantbeing/hermes-browser-extension at a4058fa113269f3b0966abc192aaabb43f91b9a3. All 499 browser files and 24 companion files ship with the MIT license. The original manifest permissions, host patterns, content scripts, service worker and side panel are present. The build adds the stable extension key, a private bootstrap, full-page tab targeting and a Polish toolbar. A separate optional questionnaire uses the pinned MSW_HBE_CATALOG setting. Host policy still protects system files.
 
-The optional MSW_HBE_CATALOG setting contains only the pinned JSON questionnaires. When configured, the first tab is the extension. Press Alt+H in the desktop to open the side panel, or use the context menu on a manually highlighted passage of an eligible HTTPS page. Input stays local. It is a questionnaire assistant, with no connection to a generative gateway. Existing authorized Hermes desktop calls can use the tab. Pages are never collected automatically. No debugger, file, download, network request interception or all-site permission is granted to the extension.
+Use Alt+H on a site, or open the site alongside the main panel and select it in the toolbar. Choose Odczytaj kartę to attach a tab. Sterowanie reveals the controls. The local companion adapter handles browser tools, with no model or cloud credentials. The upstream extension can also connect to a separate compatible Hermes Agent gateway via Połącz AI. No connection to that gateway is implied by local health or control status. User approval prompts remain in place.
 
-Remove the catalog setting and restart to restore the original start page with extensions disabled. Previous desktop revision 9c92c8c89ba86675f182141de2e8cf8bd1209103. Keep credentials and private data out of this repository.
+The companion accepts a fresh per-process credential over loopback and single-use WebSocket tickets. Its routes are never forwarded through the public service. The browser uses protected extension storage. No customer catalog or key belongs in this repository. Restore the previous restricted build with revision 24f232e30df6fc61571486a360e5a477d84cd1f6.

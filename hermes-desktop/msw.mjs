@@ -41,7 +41,7 @@ export async function startMSW({els,addMessage,remember,clear}){
   select.append(new Option('Wszystkie przykłady (24)',''));
   for(const s of [...list].sort((a,b)=>a.label.localeCompare(b.label,'pl')))select.append(new Option(s.label+' · '+s.example,s.example));
   select.onchange=()=>{if(select.value)fill(select.value);select.value=''};
-  intro.append(quick,select,elem('small','W pełnym oknie Chromium użyj Alt + H, aby otworzyć panel boczny. Zaznaczony tekst możesz wstawić z menu pod prawym przyciskiem myszy.','msw-help'));
+  intro.append(quick,select,elem('small','W pełnym oknie Chromium użyj Alt + H, aby otworzyć panel boczny. Do pracy ze stronami przejdź do głównej karty Hermesa.','msw-help'));
   area.replaceChildren(intro,log);
   const note=elem('div','Bez danych klientów. Treść pozostaje w tej przeglądarce.','msw-note');
   const footer=elem('div','','msw-submit');

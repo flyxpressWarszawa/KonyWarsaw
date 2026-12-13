@@ -1,4 +1,4 @@
-"""Produce a pinned, local-only build of Hermes Browser Extension for the MSW desktop."""
+"""Produce a pinned full build of Hermes Browser Extension for the MSW desktop."""
 import hashlib, io, json, re, shutil, sys, urllib.request, zipfile
 from pathlib import Path, PurePosixPath
 
@@ -15,6 +15,7 @@ def bundle(src, dest):
         check(z.comment.decode('ascii')==REV and len(z.infolist())<2000)
         check(sum(i.file_size for i in z.infolist())<95000000)
         files={}
+        plugin={}
         for info in z.infolist():
             if info.is_dir():
                 continue
@@ -24,6 +25,10 @@ def bundle(src, dest):
             check(not (info.flag_bits&1) and info.external_attr >> 28 in (0,8))
             if name=='LICENSE':
                 license_text=z.read(info)
+            if name.startswith('companion-plugin/'):
+                rel=name.split('/',1)[1]
+                check(str(PurePosixPath(rel))==rel and rel not in plugin)
+                plugin[rel]=z.read(info)
             if not name.startswith('extension/'):
                 continue
             rel=name[len('extension/'):]
@@ -36,44 +41,48 @@ def bundle(src, dest):
     manifest=json.loads(files['manifest.json'])
     check(manifest['version']=='0.4.2' and manifest['manifest_version']==3)
     dest.mkdir(parents=True,exist_ok=False)
-    for name,data in files.items():
-        if not name.startswith(('_locales/','assets/','lib/','sidepanel.','sidepanel-themes.','context-menu-editor.')):
-            continue
-        path=dest/name
-        path.parent.mkdir(exist_ok=True,parents=True)
-        path.write_bytes(data)
-    (dest/'LICENSE').write_bytes(license_text)
-    for k in ['content_scripts','host_permissions','optional_permissions','web_accessible_resources','sidebar_action']:
-        manifest.pop(k,None)
+    check(len(plugin)==24 and len(manifest['permissions'])==13)
+    check(hashlib.sha256(b''.join(k.encode()+bytes([0])+hashlib.sha256(plugin[k]).digest()
+              for k in sorted(plugin,key=PurePosixPath))).hexdigest()=='61660d8756e176e7b95e73b7e9a51cedc8fc5a54d5dba7ecf488f16423c9e2fb')
+    companion=dest.parent/'hermes-companion'
+    companion.mkdir(exist_ok=False)
+    for folder,tree in [(dest,files),(companion,plugin)]:
+        for name,data in tree.items():
+            path=folder/name
+            path.parent.mkdir(exist_ok=True,parents=True)
+            path.write_bytes(data)
+        (folder/'LICENSE').write_bytes(license_text)
     manifest['key']=(ROOT/'msw.pub').read_text().strip()
-    manifest['name']='Hermes Browser Extension · MSW'
-    manifest['description']='Panel zgłoszeń MSW. Pracuje lokalnie na wpisanym lub ręcznie zaznaczonym tekście.'
-    manifest['commands'].pop('_execute_sidebar_action',None)
-    manifest['permissions']=['contextMenus','sidePanel','storage']
-    manifest['action']['default_title']='Hermes MSW · Alt+H'
-    manifest['content_security_policy']={'extension_pages':"default-src 'self'; script-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'none';"}
     (dest/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False))
-    # Load the Polish UI and the English fallback on the low-memory desktop.
-    locales=dest/'lib/i18n-registry.mjs'
-    locale_src=locales.read_text()
-    locale_src=re.sub(r"import (?!enMessages|plMessages)([a-zA-Z]+Messages) from './locales/[^']+';",r"const \1 = {};",locale_src)
-    locales.write_text(locale_src)
+    # Keep an optional, separate local questionnaire with no model dependency.
     js=files['sidepanel.js'].decode()
     start=js.index('subscribeLocale(() => {', js.index('async function runStartupReadiness()'))
     stop=js.index('void initializeUpdateFlow();',start)+len('void initializeUpdateFlow();')
-    # Replace gateway discovery, remote updates and general tool bindings only.
-    # Keep the upstream panel, templates, i18n, conversation rendering and composer.
     js=js[:start]+"""await chrome.storage.local.set({hermesBrowserLocale:'pl'});
 await initI18n();
 const {startMSW}=await import('./msw.mjs');
 await startMSW({els,addMessage,remember:record=>messages.push(record),clear:()=>{messages=[];panelMessageThread?.reset();}});
 """+js[stop:]
-    (dest/'sidepanel.js').write_text(js)
+    (dest/'msw-dispatch.js').write_text(js)
     html=files['sidepanel.html'].decode().replace('</head>','<link rel="stylesheet" href="msw.css"></head>')
-    (dest/'sidepanel.html').write_text(html)
-    for f in ('msw.mjs','msw.css','background.js'):
+    (dest/'msw-dispatch.html').write_text(html.replace('src="sidepanel.js"','src="msw-dispatch.js"'))
+    # In a full-page workroom tab, the selected web tab owns the lease.
+    main=files['sidepanel.js'].decode()
+    a=main.index('async function refreshBrowserControlStatus()')
+    b=main.index('async function detachBrowserControl()',a)
+    check(main[a:b].count('await activeTab()')==3)
+    main=main[:a]+main[a:b].replace('await activeTab()', '(isAttachedPanelResidency() ? await resolveAttachedPanelOwnerTab() : await activeTab())')+main[b:]
+    main+="""
+import {mountDesktopTools} from './msw-tools.mjs';
+await mountDesktopTools({get:()=>settings, attach:enableBrowserControl,
+  stop:detachBrowserControl, status:refreshBrowserControlStatus, api:apiFetch,
+  open:()=>openSettingsDialog({pane:'connections'})});
+"""
+    (dest/'sidepanel.js').write_text(main)
+    (dest/'msw-init.html').write_text('<!doctype html><html lang="pl"><meta charset=utf-8><title>MSW</title><body>Łączenie z pulpitem…<script src="boot.js"></script><script src="msw-init.js"></script></body></html>')
+    for f in ('msw.mjs','msw.css','msw-init.js','msw-tools.mjs'):
         shutil.copyfile(ROOT/f,dest/f)
-    print('Verified Hermes Browser Extension 0.4.2, 499 files, MSW profile')
+    print('Verified Hermes Browser Extension 0.4.2, 499 browser files, 24 companion files, full MSW profile')
 
 if __name__=='__main__':
     if len(sys.argv)>2:
