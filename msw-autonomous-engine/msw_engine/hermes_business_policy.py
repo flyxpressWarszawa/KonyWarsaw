@@ -143,8 +143,9 @@ def review(action: str, facts: Mapping[str, Any]) -> Decision:
     if action in ('job_offer', 'job_assignment', 'job_completion',
                   'reconcile_payment', 'settlement_calculation') and not _str(facts, 'case_id'):
         missing.append('case_id')
-    if action in ('job_assignment', 'job_completion', 'reconcile_payment',
-                  'settlement_calculation') and not _str(facts, 'job_code'):
+    # Job code is produced by CRM only AFTER both parties accept and an
+    # assignment is recorded. Requiring it beforehand deadlocks new jobs.
+    if action in ('job_completion', 'reconcile_payment', 'settlement_calculation') and not _str(facts, 'job_code'):
         missing.append('job_code')
     if action == 'reconcile_payment' and not _str(facts, 'transaction_id'):
         missing.append('transaction_id')
