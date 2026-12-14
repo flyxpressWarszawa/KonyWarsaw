@@ -2912,3 +2912,18 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
             print("MSWPALISADE_DRIVER HOLD source_guard",flush=True)
     except Exception as _public_error:
         print("MSWPALISADE_DRIVER HOLD",type(_public_error).__name__,flush=True)
+
+
+# Independent MSW-owned safe manual CUA preview. This is NOT a native
+# installation or execution of the scanner-cautioned cua-spaces upstream tree.
+if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
+    try:
+        _cua_script=Path(__file__).with_name("msw_cua_safe_preview_activate.py")
+        if _cua_script.is_file() and not _cua_script.is_symlink() and 8000<_cua_script.stat().st_size<25000:
+            _cua_run=subprocess.run([sys.executable,"-I","-B","-u",str(_cua_script)],
+                stdin=subprocess.DEVNULL,timeout=140,check=False)
+            print("MSWCUASAFE_DRIVER "+json.dumps({"exit":_cua_run.returncode}),flush=True)
+        else:
+            print("MSWCUASAFE_DRIVER HOLD source_guard",flush=True)
+    except Exception as _cua_err:
+        print("MSWCUASAFE_DRIVER HOLD "+type(_cua_err).__name__,flush=True)
