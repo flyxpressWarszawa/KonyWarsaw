@@ -118,8 +118,9 @@ export function routeSkill(query, catalog, {limit = 5} = {}) {
   if (typeof query !== 'string' || query.length < 2 || query.length > MAX_QUERY ||
       !Array.isArray(catalog) || catalog.length > MAX_SKILLS ||
       !Number.isInteger(limit) || limit < 1 || limit > 20) {
-    return {matched:false,needsReview:true,domain:'other',queryTerms:[],matches:[],status:'INVALID_INPUT'};
+    return {matched:false,needsReview:true,domain:'other',matches:[],status:'INVALID_INPUT'};
   }
+  // Query tokens can contain customer identifiers; keep them local and never return them.
   const q = tokens(query), scope = profile(q);
   // Explicit estimate review is distinct from preparing a new quote even
   // without "otrzymany". A creation imperative wins only without an
@@ -130,7 +131,7 @@ export function routeSkill(query, catalog, {limit = 5} = {}) {
   const creationCue = /\b(?:przygotuj|stworz|opracuj|wygeneruj|wylicz|oblicz|create|generate|draft|prepare)\b/.test(normalizedQuery);
   const existingEstimateReview = scope === 'estimate' && q.has('estimate') &&
     reviewCue && (existingCue || !creationCue);
-  if (!q.size) return {matched:false,needsReview:true,domain:scope,queryTerms:[],matches:[],status:'NO_TERMS'};
+  if (!q.size) return {matched:false,needsReview:true,domain:scope,matches:[],status:'NO_TERMS'};
   const found = [], seen = new Set();
   for (const raw of catalog) {
     const item = adaptCatalogRecord(raw);
@@ -196,6 +197,6 @@ export function routeSkill(query, catalog, {limit = 5} = {}) {
     ? {kind:'LOCAL_ESTIMATE_REVIEW_GUIDANCE',exactMatch:false,reviewRequired:true,actionsExecuted:false}
     : !matches.length && scope === 'welding' && q.has('welding') && q.has('gate')
       ? {kind:'LOCAL_WELDING_GUIDANCE_REVIEW',exactMatch:false,reviewRequired:true,actionsExecuted:false} : null;
-  return {matched:matches.length>0,needsReview:true,domain:scope,queryTerms:[...q],matches,
+  return {matched:matches.length>0,needsReview:true,domain:scope,matches,
     ...(fallbackHint ? {fallbackHint} : {}),status:matches.length?'CANDIDATES_ONLY':'NO_MATCH'};
 }
