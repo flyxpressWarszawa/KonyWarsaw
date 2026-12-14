@@ -15,6 +15,9 @@ SERVICE="srv-dbltdb9srm7s73ec0v00"
 ATLAS=BASE/"atlas-20261214-a2"
 MANIFEST_PIN="6a8040c91e43cc51a8a1a4d8d55dde0920979424"
 CAP_ARCHIVE=30000000
+# Full LitHermes repository is ~56.5 MB uncompressed; only the 23.4 MB
+# exact plugin subtree may be extracted. Other archive limits unchanged.
+LITHERMES_ARCHIVE_CAP=65000000
 CAP_TOTAL=45000000
 EXPECTED={
 "ai-usage-monitor":("masterlf/hermes-ai-usage","60627f37fbfcd576ed930b9853372dfe3f269f43","","CAUTION"),
@@ -54,6 +57,7 @@ def acquire(spec,work):
     url="https://codeload.github.com/"+spec["repository"]+"/zip/"+spec["revision"]
     opener=build_opener(ProxyHandler({}),HTTPSHandler(context=ssl.create_default_context()),NoRedirect())
     archive=work/"source.zip";size=0;started=time.monotonic()
+    cap=LITHERMES_ARCHIVE_CAP if spec["name"]=="lithermes" and spec["revision"]==EXPECTED["lithermes"][1] else CAP_ARCHIVE
     with opener.open(Request(url,headers={"User-Agent":"MSW-Atlas-Source-Review/1","Accept":"application/zip"}),timeout=15) as response:
         if response.status!=200 or response.geturl()!=url:raise ValueError("download_status")
         with archive.open("xb") as target:
@@ -62,7 +66,7 @@ def acquire(spec,work):
                 chunk=response.read(65536)
                 if not chunk:break
                 size+=len(chunk)
-                if size>CAP_ARCHIVE:raise ValueError("archive_limit")
+                if size>cap:raise ValueError("archive_limit")
                 target.write(chunk)
     stage=work/"source";stage.mkdir(mode=0o700)
     expected={path:(digest,length) for path,digest,length in spec["files"]}
@@ -137,7 +141,13 @@ def main():
                 continue
             # One attempt per pinned archive strategy after a recorded failure.
             # Preserve successful receipts and never repeatedly fetch a broken archive.
-            failure=STATE/(name+"-archive-failure-r1.json")
+            failure=STATE/(name+("-archive-failure-r2.json" if name=="lithermes" else "-archive-failure-r1.json"))
+            if name=="lithermes":
+                prior=STATE/(name+"-archive-failure-r1.json")
+                if prior.exists():
+                    row=json.loads(regular(prior,4096))
+                    if row.get("revision")!=spec["revision"] or row.get("failure_code")!="archive_limit":
+                        note("HOLD",name=name,reason="unresolved_prior_failure");continue
             if failure.exists():
                 if failure.is_symlink():note("HOLD",name=name,reason="failure_receipt_path");continue
                 previous=json.loads(regular(failure,4096))
@@ -146,7 +156,7 @@ def main():
             r=receipts.get(name,{})
             if r.get("revision")!=spec["revision"] or r.get("status")!=spec["receipt_status"]:
                 note("HOLD",name=name,reason="original_receipt_drift");continue
-            if shutil.disk_usage(BASE).free<1000000000:
+            if shutil.disk_usage(BASE).free<1000000000+(LITHERMES_ARCHIVE_CAP if name=="lithermes" else CAP_ARCHIVE)+spec["total"]:
                 note("HOLD",name=name,reason="disk_reserve");continue
             try:
                 # The temporary directory is owned exclusively by this routine.
