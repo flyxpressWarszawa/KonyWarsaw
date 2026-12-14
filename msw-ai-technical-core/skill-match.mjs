@@ -37,7 +37,10 @@ const WORDS = new Map(Object.entries({
   mapa: 'sitemap', mapy: 'sitemap', witryny: 'site', witryna: 'site', sitemap: 'sitemap',
   indeksacja: 'indexing', indeksowania: 'indexing', indeksowanie: 'indexing', indexing: 'indexing',
   seo: 'seo', gsc: 'gsc', search: 'search', console: 'console', google: 'google',
-  audyt: 'audit', audit: 'audit', ranking: 'rank'
+  audyt: 'audit', audit: 'audit', ranking: 'rank',
+  mail: 'email', email: 'email', wiadomosc: 'email', wiadomosci: 'email',
+  walidacja: 'validation', validation: 'validation', handling: 'handling',
+  bledow: 'error', bledy: 'error', error: 'error', errors: 'error'
 }));
 const STOP = new Set('i a do z ze w na pod dla oraz ze sie by u od co czy jak go jej jego ten tego to jest przy wraz sprawdz przyslal prosze klientka'.split(' '));
 
@@ -71,6 +74,33 @@ function safeText(value) {
   return typeof value === 'string' && value.length <= MAX_FIELD ? value : '';
 }
 
+// Read-only compatibility layer for catalogue rows. A pinned URL is evidence of
+// identity, not proof of licence, integrity, approval or installation.
+export function adaptCatalogRecord(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const id = safeText(raw.id) || safeText(raw.slug) || safeText(raw.name);
+  const slug = normalise(id).replaceAll(' ', '-');
+  if (!slug) return null;
+  let repo = safeText(raw.repo), sha = safeText(raw.sha), path = safeText(raw.path);
+  const url = safeText(raw.url);
+  let pinned = false;
+  if (url) {
+    try {
+      const u = new URL(url);
+      if (u.origin !== 'https://github.com' || u.username || u.password || u.search || u.hash) return null;
+      const m = /^\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/blob\/([a-fA-F0-9]{40})\/(.+)$/.exec(u.pathname);
+      if (!m || (repo && repo.toLowerCase() !== m[1].toLowerCase()) ||
+          (sha && sha.toLowerCase() !== m[2].toLowerCase()) || (path && path !== m[3])) return null;
+      [, repo, sha, path] = m;
+      pinned = true;
+    } catch { return null; }
+  }
+  const identity = pinned ? `${repo.toLowerCase()}\u0000${path}\u0000${sha.toLowerCase()}` :
+    JSON.stringify([repo.toLowerCase(), path, sha.toLowerCase(), slug]);
+  return {id, slug, repo, sha, path, identity, pinned, title:safeText(raw.title),
+    description:safeText(raw.description), domain:safeText(raw.domain), license:safeText(raw.license)};
+}
+
 /**
  * Anonymised query + source catalogue -> candidates. No execution/approval.
  * @param {string} query
@@ -87,18 +117,23 @@ export function routeSkill(query, catalog, {limit = 5} = {}) {
   if (!q.size) return {matched:false,needsReview:true,domain:scope,queryTerms:[],matches:[],status:'NO_TERMS'};
   const found = [], seen = new Set();
   for (const raw of catalog) {
-    if (raw === null || typeof raw !== 'object') continue;
-    const id = safeText(raw.id || raw.slug), slug = normalise(id).replaceAll(' ', '-');
-    if (!slug || seen.has(slug)) continue;
-    seen.add(slug);
-    const title = safeText(raw.title);
-    const desc = safeText(raw.description);
-    const domain = normalise(safeText(raw.domain));
-    const t = tokens([id, title, desc, domain].join(' '));
+    const item = adaptCatalogRecord(raw);
+    if (!item || seen.has(item.identity)) continue;
+    seen.add(item.identity);
+    const {id, slug, title, description, domain, repo, sha, path, license, pinned} = item;
+    const t = tokens([id, title, description, domain, repo].join(' '));
+    // Do not fill a specialist gap with unrelated estimates or car procedures.
+    if (scope === 'welding' && !t.has('welding')) continue;
+    if (scope === 'estimate' && !q.has('automotive') && t.has('automotive')) continue;
+    if (scope === 'estimate' && !q.has('email') && t.has('email')) continue;
     let score = 0;
     for (const token of q) if (t.has(token)) score += ['estimate','sitemap','welding','form','intake','scope'].includes(token) ? 4 : 2;
     if (scope === 'estimate' && t.has('estimate') && t.has('scope')) score += 3;
     if (scope === 'form' && t.has('form') && (t.has('intake') || t.has('crm'))) score += 3;
+    if (scope === 'form' && q.has('repair') && t.has('form')) {
+      if (t.has('handling') || t.has('validation') || t.has('error')) score += 8;
+      if (t.has('cro') && !q.has('cro')) score -= 5;
+    }
     if (scope === 'seo' && t.has('sitemap') && (t.has('seo') || t.has('gsc'))) score += 4;
     if (scope === 'welding' && t.has('welding') && (t.has('estimate') || t.has('gate'))) score += 6;
     if (scope === 'welding' && t.has('automotive') && !t.has('welding')) score -= 15;
@@ -107,12 +142,17 @@ export function routeSkill(query, catalog, {limit = 5} = {}) {
     if (scope === 'seo' && !t.has('sitemap') && !t.has('seo') && !t.has('gsc')) score -= 8;
     if (scope === 'estimate' && q.has('automotive') && t.has('automotive')) score += 6;
     if (score >= 4) {
-      found.push({id,title,repo:safeText(raw.repo),sha:safeText(raw.sha),score,
+      found.push({id,title,repo,sha,path,license,pinned,score,slug,
         reviewRequired:true,actionsExecuted:false});
     }
   }
   found.sort((a,b) => b.score-a.score || a.id.localeCompare(b.id,'pl'));
-  const matches = found.slice(0,limit);
+  // Collapse same-name candidates only in the result view, not in source identity.
+  const names = new Set();
+  const matches = found.filter(item => {
+    if (names.has(item.slug)) return false;
+    names.add(item.slug); return true;
+  }).slice(0,limit).map(({slug, ...item}) => item);
   return {matched:matches.length>0,needsReview:true,domain:scope,queryTerms:[...q],matches,
     status:matches.length?'CANDIDATES_ONLY':'NO_MATCH'};
 }
