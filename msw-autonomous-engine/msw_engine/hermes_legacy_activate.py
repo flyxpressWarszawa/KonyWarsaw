@@ -3185,3 +3185,16 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
             print("MSWATLASHELDREVIEW_DRIVER HOLD source_guard",flush=True)
     except Exception as _held_exc:
         print("MSWATLASHELDREVIEW_DRIVER HOLD",type(_held_exc).__name__,flush=True)
+
+
+# Admit reviewed local-only upstream AI Usage Monitor dashboard after source review.
+if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
+    try:
+        _aum=Path(__file__).with_name("msw_ai_usage_dashboard_activate.py")
+        if _aum.is_file() and not _aum.is_symlink() and inbox_blob(safe_bytes(_aum,limit=30000))=="c7cd518701197d9d3c2e253d6b1a2fcb033cb4e3":
+            _aum_run=subprocess.run([sys.executable,"-I","-B","-u",str(_aum)],stdin=subprocess.DEVNULL,timeout=140,check=False)
+            print("MSWAUM_DRIVER",json.dumps({"exit":_aum_run.returncode}),flush=True)
+        else:
+            print("MSWAUM_DRIVER HOLD source_guard",flush=True)
+    except Exception as _aum_exc:
+        print("MSWAUM_DRIVER HOLD",type(_aum_exc).__name__,flush=True)
