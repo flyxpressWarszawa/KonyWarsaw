@@ -7,7 +7,7 @@ from pathlib import Path
 BASE=Path("/var/data/msw-hermes")
 HOME=BASE/"home"
 ATLAS=BASE/"atlas-20261214-a2"
-STATE=BASE/"msw-legacy-activation-20261214-r1"
+STATE=BASE/"msw-legacy-activation-20261214-r2"
 VENV=BASE/"envs/v0.23.0-2bd378ed1b8d/bin/python"
 SERVICE="srv-dbltdb9srm7s73ec0v00"
 
@@ -20,12 +20,12 @@ SENSITIVE={
     "hermes-cloud-file-manager","hermes-tenuo","tinyfish","camofox",
     "cua-spaces","web-venice","web-search-plus","tokenjuice","toolaria",
     "hermes-trace","hermes-usage-hook","little-canary","heartbeat2",
-    "bubblewrap","personal-assistant","plan-mode","hermes-security",
+    "bubblewrap","personal-assistant","plan-mode",
     "hermes-model-switcher","advanced-delegation","langfuse","hermes_otel",
     "hermes-telemetry","cronalytics","memlock","hermes-appearance-hub",
 }
 LOW_RISK={
-    "boardstate","minimalist-themes","accent-picker","token-saver",
+    "boardstate","minimalist-themes","accent-picker","token-saver","hermes-security",
     "weather","emotion-chip","fruvisi","getyoutubetranscript",
     "blender","meshy","snyk","tavily-plugin","webly","pomelu",
     "tracekit"
@@ -112,7 +112,13 @@ def test(name,src,record):
             return False,"timeout",0
         match=re.findall(rb'^MSWLEGACYPROBE (\{[^\r\n]+\})$',p.stdout,re.M)
         if not match:
-            return False,"probe_error",0
+            output=p.stdout.decode("utf-8","replace")[-3600:]
+            errors=re.findall(r"(?m)^(PermissionError|ImportError|ModuleNotFoundError|RuntimeError|AttributeError|ValueError|TypeError|FileNotFoundError|SystemExit):?\s*([^\r\n]{0,120})",output)
+            if errors:
+                err=errors[-1][0]+"_"+re.sub(r"[^a-zA-Z0-9_.-]","_",errors[-1][1])[:40]
+            else:
+                err="no_marker_exit_"+str(p.returncode)
+            return False,"probe_error_"+err,0
         data=json.loads(match[-1])
         return (p.returncode==0 and data.get("loaded") and not data.get("error"),
                 str(data.get("error") or ("OK" if data.get("loaded") else "not_loaded"))[:120],
