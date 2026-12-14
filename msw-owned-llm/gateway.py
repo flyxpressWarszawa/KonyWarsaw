@@ -195,6 +195,31 @@ class ModelRuntime:
             self.calls.append(now)
             return self._generate(prompt,16)
         finally:self.lock.release()
+    def triage(self, prompt):
+        """Use the constrained local classifier with the SAME gate as normal generation."""
+        if not self.ready or not self.proc or self.proc.poll() is not None: raise Fault('model_not_ready',503)
+        if not self.lock.acquire(blocking=False): raise Fault('model_busy',429)
+        try:
+            now=time.monotonic()
+            while self.calls and self.calls[0]<now-60: self.calls.popleft()
+            if len(self.calls)>=4: raise Fault('rate_limit',429)
+            self.calls.append(now)
+            try:
+                return leadtriage.generate(self,prompt)
+            except ValueError as exc:
+                if str(exc)=='triage_conflict':
+                    hint=leadtriage.strong_hint(leadtriage.parse(prompt))
+                    if hint is not None:
+                        # Honest provenance: the model disagreed, the suggestion is from rules.
+                        return {'text':json.dumps({'category':hint},separators=(',',':')),
+                            'category':hint,'classification_source':'msw_rules_after_model_disagreement',
+                            'model_invoked':True,'review_required':True,
+                            'classification_verified':False,'actions_executed':False}
+                    raise Fault('triage_needs_review',422) from None
+                raise Fault('triage_invalid_output',422) from None
+        finally:
+            self.lock.release()
+
     def status(self):
         alive=bool(self.proc and self.proc.poll() is None)
         return {'schema':'msw.owned-llm.status.v1','version':VERSION,'ready':self.ready and alive,'failure':self.failure,'model':MODEL,'weights':{'sha256':MODEL_SHA,'bytes':MODEL_BYTES,'revision':MODEL_REVISION,'origin':'HuggingFaceTB/SmolLM2-135M-Instruct','quantizer':'bartowski','license':'Apache-2.0'},'context_tokens':512,'maximum_output_tokens':16,'language_scope':'primarily_English; Polish_business_quality_not_validated','authentication':'RSA_SHA256_from_fixed_WordPress_HTTPS_identity','central_origin':CENTRAL,'public_generation':False,'external_inference_API':False,'weight_training':False,'autonomous_code_changes':False,'business_autonomy_verified':False,'self_test':self.proof}
@@ -230,7 +255,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/v1/lead-triage':
                 d=parse_lead_request(raw);SITE_AUTH.authorize(raw,self.headers)
                 prompt=leadtriage.PREFIX+json.dumps({'description':d['description']},ensure_ascii=False)
-                r=RUNTIME.generate(prompt);r.update({'schema':'msw.owned-llm.triage.v1','request_id':d['request_id'],'request_sha256':sha(raw),'wordPress_result_saved':False})
+                r=RUNTIME.triage(prompt);r.update({'schema':'msw.owned-llm.triage.v1','request_id':d['request_id'],'request_sha256':sha(raw),'wordPress_result_saved':False})
             else:
                 d=parse_request(raw) if self.path=='/v1/generate' else parse_hf_request(raw)
                 AUTH.authorize(raw,self.headers,self.path)

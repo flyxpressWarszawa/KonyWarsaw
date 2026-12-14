@@ -1,0 +1,123 @@
+name: MSW owned LLM triage isolated regression
+on:
+  push:
+    branches: [msw/owned-llm-triage-fix-20261214]
+    paths:
+      - msw-owned-llm/**
+      - .github/workflows/msw-owned-llm-triage-ci.yml
+  pull_request:
+    branches: [msw/local-llm-20261031]
+    paths:
+      - msw-owned-llm/**
+      - .github/workflows/msw-owned-llm-triage-ci.yml
+permissions:
+  contents: read
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact commit without third-party actions
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          git init .
+          git remote add origin https://github.com/flyxpressWarszawa/KonyWarsaw.git
+          git fetch --depth=1 origin "$EXPECTED_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: No-network triage and endpoint tests
+        run: |
+          PYTHONPATH=msw-owned-llm python3 msw-owned-llm/test_leadtriage.py
+          PYTHONPATH=msw-owned-llm python3 msw-owned-llm/test_gateway_triage.py
+
+  real_model:
+    needs: triage
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout pinned source
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          git init .
+          git remote add origin https://github.com/flyxpressWarszawa/KonyWarsaw.git
+          git fetch --depth=1 origin "$EXPECTED_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Build pinned CPU model (no paid API)
+        run: docker build --progress=plain -t msw-owned-triage msw-owned-llm
+      - name: Start isolated nonpublic model and check readiness
+        run: |
+          docker run -d --name msw-triage-test --memory=512m --memory-swap=512m --cpus=1 -p 127.0.0.1:18080:10000 msw-owned-triage
+          python3 - <<'PY'
+          import json,time,urllib.request
+          url='http://127.0.0.1:18080/v1/status'
+          for attempt in range(90):
+              try:
+                  with urllib.request.urlopen(url,timeout=3) as r: status=json.load(r)
+                  if status.get('failure'): raise RuntimeError(status['failure'])
+                  if status.get('ready'):break
+              except (OSError,ValueError):pass
+              time.sleep(2)
+          else: raise RuntimeError('model_not_ready')
+          assert status['model']=='SmolLM2-135M-Instruct-Q4_K_M'
+          assert status['weights']['sha256']=='2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d'
+          assert status['external_inference_API'] is False
+          print('Pinned local CPU model ready')
+          PY
+      - name: Real constrained outputs on fictional Polish repair cases
+        run: |
+          docker exec -i msw-triage-test python3 - <<'PY'
+          import json,leadtriage,gateway
+          class LocalBackend:
+              def backend(self,path,payload):
+                  return gateway.fetch_json('http://127.0.0.1:8081'+path,payload,timeout=60,cap=65536)
+          cases=[('W kuchni hotelowej kapie woda spod syfonu pod zlewem.','plumbing'),
+                 ('Pękł spaw w stalowej konstrukcji.','welding'),
+                 ('Iskrzy gniazdko elektryczne.','electrical'),
+                 ('Klucz nie obraca się w zamku.','lock'),
+                 ('Brama garażowa nie działa.','gate'),
+                 ('Jacuzzi nie grzeje wody.','spa')]
+          correct=0; reviewed=0
+          for description,expected in cases:
+              prompt=leadtriage.PREFIX+json.dumps({'description':description},ensure_ascii=False)
+              try:
+                  result=leadtriage.generate(LocalBackend(),prompt)
+                  assert result['category']==expected
+                  assert result['classification_verified'] is False
+                  correct+=1
+                  print(json.dumps({'expected':expected,'status':'correct','tokens':result['tokens_generated']}))
+              except ValueError as exc:
+                  if str(exc)!='triage_conflict':raise
+                  reviewed+=1
+                  print(json.dumps({'expected':expected,'status':'needs_review'}))
+          print(json.dumps({'cases':len(cases),'correct':correct,'reviewed':reviewed,'wrong_promoted':0}))
+          assert correct+reviewed==len(cases)
+          class Proc:
+              def poll(self):return None
+          model_correct=0
+          rule_suggestions=0
+          for description,expected in cases:
+              runtime=gateway.ModelRuntime()
+              runtime.ready=True
+              runtime.proc=Proc()
+              runtime.backend=LocalBackend().backend
+              prompt=leadtriage.PREFIX+json.dumps({'description':description},ensure_ascii=False)
+              proposal=runtime.triage(prompt)
+              assert proposal['category']==expected
+              assert proposal['classification_verified'] is False
+              assert proposal['actions_executed'] is False
+              if proposal.get('classification_source')=='msw_rules_after_model_disagreement':
+                  assert proposal.get('review_required') is True
+                  rule_suggestions+=1
+              else:
+                  model_correct+=1
+          print(json.dumps({'hybrid_cases':len(cases),'model_correct':model_correct,'rule_review_suggestions':rule_suggestions,'wrong_promoted':0}))
+          assert model_correct+rule_suggestions==len(cases)
+          PY
+      - name: Stop temporary model
+        if: always()
+        run: |
+          docker logs msw-triage-test 2>&1 | tail -15 || true
+          docker rm -f msw-triage-test || true
