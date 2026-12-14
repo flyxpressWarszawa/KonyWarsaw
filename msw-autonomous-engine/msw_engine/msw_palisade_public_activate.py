@@ -8,26 +8,59 @@ BASE=Path("/var/data/msw-hermes")
 HOME=BASE/"home"
 ATLAS=BASE/"atlas-20261214-a2"
 VENV=BASE/"envs/v0.23.0-2bd378ed1b8d/bin/python"
-STATE=BASE/"msw-atlas-palisade-public-20261214-r1"
+STATE=BASE/"msw-atlas-palisade-public-20261214-r2"
+PREVIOUS_STATE=BASE/"msw-atlas-palisade-public-20261214-r1"
 SERVICE="srv-dbltdb9srm7s73ec0v00"
 REV="6a9a9e78dd1458d6b8b9cd341b62d36a7403bdb5"
 URL="https://api.palisade.email/mcp/public"
 NAME="palisade-public"
 PROBE=r'''import asyncio, json, inspect
 from tools import mcp_tool as core
+phase="sdk"
+responses=[]
+async def record_response(response):
+    if len(responses)<16:
+        responses.append({"status":int(response.status_code),"method":str(response.request.method)[:8]})
+def failures(exc):
+    pending=[exc]; rows=[]
+    while pending and len(rows)<8:
+        x=pending.pop(0)
+        children=getattr(x,"exceptions",None)
+        if isinstance(children,(tuple,list)) and children:
+            pending.extend(children); continue
+        row={"type":type(x).__name__}
+        status=getattr(getattr(x,"response",None),"status_code",None)
+        if type(status) is int and 100<=status<=599:row["http_status"]=status
+        code=getattr(getattr(x,"error",None),"code",None)
+        if type(code) is int:row["rpc_code"]=code
+        # Classify certificate and DNS failure without exposing exception text,
+        # addresses, response payloads, headers or credentials.
+        message=str(x).lower()
+        if "certificate verify failed" in message:row["category"]="certificate_verification"
+        elif "name or service not known" in message or "temporary failure in name resolution" in message:row["category"]="dns_resolution"
+        elif "connection refused" in message:row["category"]="connection_refused"
+        elif "unexpected content type" in message:row["category"]="content_type"
+        rows.append(row)
+    return rows
 async def run():
+    global phase
     if not core._ensure_mcp_sdk() or not core._MCP_NEW_HTTP:
         return {"ok":False,"reason":"mcp_http_sdk_unavailable"}
     httpx=core.sdk_httpx()
     if httpx is None:
         return {"ok":False,"reason":"http_client_unavailable"}
-    async with httpx.AsyncClient(trust_env=False,follow_redirects=False,timeout=httpx.Timeout(15.0)) as client:
+    phase="http_client"
+    async with httpx.AsyncClient(trust_env=False,follow_redirects=False,timeout=httpx.Timeout(15.0),
+          headers={"Accept":"application/json, text/event-stream"},event_hooks={"response":[record_response]}) as client:
         opts={"http_client":client}
         if "max_sse_event_size" in inspect.signature(core.streamable_http_client).parameters:
             opts["max_sse_event_size"]=1048576
+        phase="transport"
         async with core.streamable_http_client("https://api.palisade.email/mcp/public",**opts) as streams:
             async with core.ClientSession(streams[0],streams[1]) as session:
+                phase="initialize"
                 await session.initialize()
+                phase="list_tools"
                 page=await session.list_tools()
                 tools={t.name:t for t in page.tools}
                 if getattr(page,"nextCursor",None) or set(tools)!={"audit_domain","validate_spf_include"}:
@@ -35,6 +68,7 @@ async def run():
                 schema=tools["audit_domain"].inputSchema
                 if not isinstance(schema,dict) or "domain" not in schema.get("properties",{}) or not set(schema.get("required",[])) <= {"domain"}:
                     return {"ok":False,"reason":"unexpected_audit_schema"}
+                phase="public_audit"
                 result=await session.call_tool("audit_domain",arguments={"domain":"example.com"})
                 if getattr(result,"isError",False):
                     return {"ok":False,"reason":"audit_tool_error"}
@@ -54,13 +88,17 @@ async def run():
                 combined=json.dumps(content,ensure_ascii=True,default=str)+" ".join(chunks)
                 if "example.com" not in combined.lower():
                     return {"ok":False,"reason":"audit_domain_not_confirmed"}
+                phase="verified_audit"
                 return {"ok":True,"tools":sorted(tools),"audit_domain":"example.com","audit_response":True}
 try:
     result=asyncio.run(asyncio.wait_for(run(),timeout=35))
 except Exception as exc:
-    result={"ok":False,"reason":type(exc).__name__}
+    result={"ok":False,"reason":type(exc).__name__,"causes":failures(exc)}
+result["phase"]=phase
+result["http_responses"]=responses
 print("MSWPALISADE_PROBE "+json.dumps(result,sort_keys=True),flush=True)
 '''
+
 def note(event,**detail):
     print("MSWPALISADE "+event+" "+json.dumps(detail,sort_keys=True,ensure_ascii=True)[:900],flush=True)
 
@@ -98,6 +136,7 @@ def main():
         if (STATE/"receipt.json").exists():
             if servers.get(NAME)==wanted:return note("DONE",reason="verified_receipt")
             return note("HOLD",reason="config_drift")
+        if (PREVIOUS_STATE/"receipt.json").exists():return note("HOLD",reason="previous_success_receipt_requires_review")
         if NAME in servers or "palisade" in servers:return note("HOLD",reason="existing_operator_configuration")
         plugins=original.get("plugins") or {}
         if not {"msw-control","msw-server-agents"}.issubset(set(plugins.get("enabled") or [])):return note("HOLD",reason="core_controls")
@@ -125,6 +164,7 @@ def main():
         lines=[l for l in p.stdout.decode("utf-8","replace").splitlines() if l.startswith("MSWPALISADE_PROBE ")]
         if p.returncode!=0 or not lines:return note("HOLD",reason="probe_exit",returncode=p.returncode)
         proof=json.loads(lines[-1].split(" ",1)[1])
+        with (STATE/"probe-result.json").open("x") as f:json.dump(proof,f,sort_keys=True)
         if proof.get("ok") is not True:return note("HOLD",reason="public_probe",proof=proof)
         note("PUBLIC_TEST_PASS",proof=proof)
         if cfg.read_bytes()!=initial:return note("HOLD",reason="concurrent_config_change")
