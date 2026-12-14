@@ -1,4 +1,4 @@
-"""MSW localhost adapter for the pinned browser companion, with optional MSW text chat."""
+"""MSW localhost adapter for the pinned browser companion, with MSW chat and browser actions."""
 import asyncio, base64, ipaddress, math, os, socket, stat
 from urllib.parse import urlsplit, unquote
 import hmac

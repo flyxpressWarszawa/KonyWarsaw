@@ -15,7 +15,7 @@ AUTO={'tab_list','tab_snapshot','tab_scroll','tab_scroll_to','browser_context_st
       'browser_control_status','browser_event_log','browser_context_journal',
       'browser_text_utility','browser_get_context'}
 HELP=('Wybierz stronę na górze i kliknij „Odczytaj kartę”. W czacie wpisz np. '
-      '„Pokaż listę kart”, „Odczytaj kartę”, „Przewiń w dół” lub „Kliknij @e1”. '
+      '„Pokaż listę kart”, „Odczytaj kartę”, „Pobierz kontekst”, „Przewiń w dół”, „Kliknij @e1” lub „Wpisz @e2 Przykład”. '
       'Polecenie „AI: …” zleca wybór narzędzia Qwenowi. „Sterowanie” udostępnia pełną listę '
       'i pozwala wstawić gotowe polecenie. Zmiany wymagają potwierdzenia w tej rozmowie.')
 ATTACH='Wybierz stronę na górze panelu i naciśnij „Odczytaj kartę”. Potem ponów polecenie w tej samej rozmowie.'
@@ -86,6 +86,10 @@ def outcome(tool,result,secret):
                 raise Refusal('Nie mam potwierdzenia. Sprawdź stan karty przed ponownym wysłaniem.')
             if not re.fullmatch('[a-z0-9_]{1,54}',code):code='odmowa'
             raise Refusal('Narzędzie odmówiło wykonania ('+code+').')
+        if tool in ('browser_context_status','browser_control_status') and result.get('available') is False:
+            raise Refusal('Brakuje aktualnego kontekstu. '+ATTACH)
+        if tool=='browser_clear_context' and result.get('available') is False:
+            return 'Wtyczka nie udostępnia już kontekstu dla tego kroku.'
         if tool=='tab_screenshot':
             if not str(result.get('dataUrl','')).startswith('data:image/png;base64,'):raise Refusal('Brak obrazu.')
             return 'Zrzut jest dostępny przez dwie minuty w panelu „Sterowanie” pod przyciskiem „Pokaż zrzut”.'
@@ -106,6 +110,7 @@ class BrowserAgent:
         self.invoke=invoke
         self.validate=validate
         self.pending={}
+        self.last_context={}
         self.images={}
         if set(ctx.schemas)!=set(GUIDE):raise RuntimeError('Unexpected companion tool inventory')
 
@@ -116,6 +121,9 @@ class BrowserAgent:
         if precise and len(precise)>1:
             return precise,'Polecenie wieloetapowe'
         choices=sorted(self.ctx.schemas)
+        list_query=re.search(r'\b(?:karty|kart|kartach|zakladki|zakladek|tabs)\b',fold(prompt))
+        page_query=re.search(r'\b(?:stron\w*|karcie|karte|page)\b',fold(prompt))
+        control_query=re.search(r'\b(?:sterowan\w*|polaczen\w*|kontekstu)\b',fold(prompt))
         if precise:
             choices=sorted({precise[0][0],'tab_snapshot','tab_list','tab_scroll','browser_control_status'})
             if prompt.startswith('/tool '):
@@ -124,11 +132,32 @@ class BrowserAgent:
                 prompt=re.sub(r'https?://\S+','[adres]',prompt)
         elif re.search(r'(?i)(?:pokaż|pokaz|sprawdź|sprawdz|które|ktore|jakie|odczytaj|wypisz|widzi|wyświetl)',prompt):
             choices=sorted(SAFE_DEFAULT|{'tab_screenshot','browser_context_journal','browser_event_log'})
-        menu='\n'.join(GUIDE[n]+' = '+n for n in choices)
-        msg=('Klasyfikacja tekstu. Zwróć wyłącznie jeden identyfikator z tabeli lub NONE.\n'
-             +menu+'\nTekst do klasyfikacji: '+prompt+'\nIdentyfikator:')
+        # Give the small central model worked examples in the same chat format.
+        # Only public, fixed examples are used. They are not earlier user turns.
+        examples={'tab_snapshot':'Co jest napisane na tej stronie?',
+                  'browser_control_status':'Sprawdź stan sterowania',
+                  'tab_list':'Jakie karty są otwarte w przeglądarce?',
+                  'browser_context_status':'Sprawdź stan kontekstu'}
+        if precise:
+            name=precise[0][0]
+            examples[name]=examples.pop(name,GUIDE[name])
+        elif page_query and not list_query:
+            examples['tab_snapshot']=examples.pop('tab_snapshot')
+        elif list_query:
+            examples['tab_list']=examples.pop('tab_list')
+        elif control_query:
+            examples['browser_control_status']=examples.pop('browser_control_status')
+        examples=[(k,v) for k,v in examples.items() if k in choices][-4:]
+        messages=[]
+        for label,ex in examples:
+            messages.extend([{'role':'user','content':'Podaj nazwę funkcji dla zdania: '+ex},
+                             {'role':'assistant','content':label}])
+        menu=', '.join(n for n in choices if n not in dict(examples))
+        request='Podaj nazwę funkcji dla zdania: '+prompt
+        if menu:messages[0]['content']='Dodatkowe etykiety: '+menu+'. '+messages[0]['content']
+        messages.append({'role':'user','content':request})
         try:
-            result=await central.infer([{'role':'user','content':msg}])
+            result=await central.infer(messages)
         except Exception:
             raise Refusal('Nie uzyskałem decyzji Qwena. Możesz użyć polecenia bez prefiksu AI.')
         selected=set(BASE_ID.findall(result.lower()))
@@ -140,6 +169,8 @@ class BrowserAgent:
             if name==precise[0][0]:return precise,'Wybór Qwena'
             return precise,'Polecenie bezpośrednie po rozbieżnym wyborze AI'
         if name in SAFE_DEFAULT:
+            if (list_query and not page_query and name!='tab_list') or (page_query and not list_query and not control_query and name=='tab_list'):
+                raise Refusal('Wybór AI nie pasuje do celu. Użyj „Pokaż listę kart” lub „Odczytaj kartę”.')
             return [(name,{})],'Wybór Qwena'
         # Reject invented URLs, fields, typed text, refs, tab IDs and other arguments.
         if name in ('tab_back','tab_screenshot','tab_close','tab_activate','browser_clear_context'):
@@ -197,12 +228,17 @@ class BrowserAgent:
             text=forced[1].strip() if forced else prompt
             if re.match(r'(?i)^(?:narz[eę]dzie|!tool)\s+',text):
                 text='/tool '+text.split(None,1)[1]
+            if fold(text).strip(' .!?') in ('pobierz kontekst','odczytaj kontekst','pobierz kontekst karty'):
+                if not c:raise Refusal(ATTACH)
+                plan=[('browser_get_context',{})]
+                forced=None
+            else:plan=None
             try:
-                plan=intents.parse(text)
+                if not plan:plan=intents.parse(text)
             except ValueError as exc:
                 if not forced or text.startswith('/tool '):return 'Nie uruchomiłem narzędzia. '+str(exc)[:230]
                 plan=None
-            unknown=not plan and LINKED.search(text) and re.search(r'(?i)^(?:hermes(?:ie)?[, ]+)?(?:sprawdź|sprawdz|ustal|pokaż|pokaz|odczytaj|wyświetl|wypisz|zobacz)\b',text)
+            unknown=not plan and LINKED.search(text) and re.search(r'(?i)^(?:hermes(?:ie)?[, ]+)?(?:sprawdź|sprawdz|ustal|pokaż|pokaz|odczytaj|wyświetl|wypisz|zobacz|jakie|kt[oó]re|co widzisz)\b',text)
             if forced or unknown:
                 if not plan and META.search(text):return 'Model nie ma dostępu wykonawczego do serwera, instalatora ani wysyłki. Nie uruchomiłem żadnego narzędzia.'
                 if not plan and not LINKED.search(text) and not BASE_ID.search(text):
@@ -210,10 +246,11 @@ class BrowserAgent:
                 plan,source=await self.choose(text,plan)
             if not plan:
                 if text.startswith('/tool '):return HELP
-                if META.search(text) and re.search(r'(?i)(?:zainstal|instalac|wdro[żz]|uruchom|opublikuj|wyślij|wyslij|renderze)',text):
+                if META.search(text) and re.search(r'(?i)^(?:proszę |prosze )?(?:zainstal|instaluj|wdro[żz]|uruchom|opublikuj|wyślij|wyslij)',text):
                     return 'Ten czat obsługuje narzędzia przeglądarki. Nie ma dostępu do wdrożeń na serwerze i nie potwierdza instalacji. Niczego nie wykonałem.'
                 return None
-            plan=self.prepare(plan,c)
+            latest=plan==[('browser_get_context',{})]
+            if not latest:plan=self.prepare(plan,c)
             if any(t not in AUTO for t,a in plan):
                 if len(compact(plan))>2700:raise Refusal('Podziel działanie na krótsze kroki, żeby sprawdzić pełną treść przed potwierdzeniem.')
                 code=secrets.token_hex(3)
@@ -225,7 +262,22 @@ class BrowserAgent:
         if self.slots.locked():raise Refusal('Sterowanie jest zajęte. Poczekaj na zakończenie operacji.')
         results=[]
         async with self.slots:
+            # Use the original companion's BCP parser, ownership hooks and one-use leases.
+            # Refresh only when the user actually asks for the page context or its status.
+            need_context=any(t in ('browser_control_status','browser_context_status') or
+                             (t=='browser_get_context' and not a) for t,a in plan)
+            if need_context and c:
+                self.ctx.owners[sid]['turn_id']=secrets.token_hex(16)
+                self.last_context[sid]=binding(c)
+                await asyncio.to_thread(self.ctx.hooks['pre_llm_call'],**self.ctx.owners[sid],user_message=compact(turn))
             for tool,args in plan:
+                if tool=='browser_get_context':
+                    if not c or self.last_context.get(sid,binding(c))!=binding(c):raise Refusal(ATTACH)
+                    if not args:
+                        meta=await asyncio.to_thread(self.invoke,sid,'browser_context_status',{})
+                        if not isinstance(meta,dict) or not meta.get('available') or not meta.get('context_id'):
+                            raise Refusal('Kontekst nie jest dostępny. Odśwież odczyt karty.')
+                        args={'context_id':meta['context_id']}
                 if request.transport is None or request.transport.is_closing():
                     raise Refusal('Rozmowa przerwana. Sprawdź kartę przed ponowieniem.')
                 start=time.monotonic()

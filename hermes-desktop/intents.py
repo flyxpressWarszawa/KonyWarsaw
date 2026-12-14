@@ -112,6 +112,19 @@ def _command(raw):
     m = re.fullmatch(r'(kliknij|click|wskaz|hover|przewin do|scroll to) (?:element )?@?(e[0-9]{1,8})', line)
     if m:
         return (_REFS[m[1]], {'ref':'@'+m[2]})
+    m = re.fullmatch(r'(?i)(wpisz|wype[lł]nij(?: pole)?|wybierz|type|fill|select)\s+@?(e[0-9]{1,8})\s+(.+)', raw)
+    if m:
+        verb=m[1].lower().translate(_PL).split()[0]
+        tool='tab_type' if verb in ('wpisz','type') else ('tab_fill' if verb in ('wypelnij','fill') else 'tab_select')
+        val=m[3].strip()
+        if val.startswith('"') and val.endswith('"'):
+            val=val[1:-1]
+        if not val or len(val)>240:
+            raise ValueError('Wpisz od 1 do 240 znaków.')
+        return tool,{'ref':'@'+m[2].lower(),('text' if tool=='tab_type' else 'value'):val}
+    m = re.fullmatch(r'(nacisnij|press) (enter|tab|escape|arrowup|arrowdown|arrowleft|arrowright|home|end|pageup|pagedown|space|backspace|delete)',line)
+    if m:
+        return 'tab_press',{'key':next(k for k in 'Enter Tab Escape ArrowUp ArrowDown ArrowLeft ArrowRight Home End PageUp PageDown Space Backspace Delete'.split() if k.lower()==m[2])}
     m = re.fullmatch(r'(przeciagnij|drag) @?(e[0-9]{1,8}) (?:do|to) @?(e[0-9]{1,8})', line)
     if m:
         return ('tab_drag', {'ref':'@'+m[2], 'to_ref':'@'+m[3]})

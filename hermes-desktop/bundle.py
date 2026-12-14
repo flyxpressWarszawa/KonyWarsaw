@@ -80,6 +80,11 @@ await startMSW({els,addMessage,remember:record=>messages.push(record),clear:()=>
       if(!ready.ok)throw Error('Nie udało się przypisać karty do rozmowy.');
     }
 """+prepare)
+    # While attached to the local adapter, pass the current permitted envelope.
+    # Respect the upstream consent gate and chat-only mode.
+    before='const contextDelivery = (turnOptions.forceFullContext || forceFullContextNextTurn)'
+    check(main.count(before)==1)
+    main=main.replace(before,"const contextDelivery = (turnOptions.forceFullContext || forceFullContextNextTurn || (settings.browserControlEnabled && settings.gatewayUrl.replace(/[/]$/,'')==='http://127.0.0.1:8642'))")
     ui=dest/'lib/browser-control-ui.mjs'
     ui.write_text(ui.read_text().replace('autoOpen: background,','autoOpen: true,')
         .replace("autoOpenKey: background ? String(pendingApproval.approvalId || '') : '',","autoOpenKey: String(pendingApproval.approvalId || ''),"))

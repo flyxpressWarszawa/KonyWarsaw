@@ -83,6 +83,10 @@ async def actions(server,panel,page,evaluate):
         if not code:raise RuntimeError('Confirmation code not visible')
         await send('Anuluj '+code[1],'Anulowano')
         if not await evaluate(page,"!location.hash"):raise RuntimeError('Unapproved click')
+        await send('Sprawdź stan kontekstu','context_id')
+        await send('Pobierz kontekst','browser_get_context')
+        await send('Sprawdź stan sterowania','observed_at')
+        print('Native companion chat current context, single-use retrieval and controller metadata OK')
         if len(calls)!=1 or any(i in json.dumps(calls) for i in ('msw-fixture','Rzeka Testowa','Serwis testowy','Koniec')):
             raise RuntimeError('Unexpected model payload')
         print('Native agent chat real scroll, approval, cancellation, page isolation OK')
