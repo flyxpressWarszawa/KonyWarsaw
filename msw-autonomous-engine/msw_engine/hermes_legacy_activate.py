@@ -3191,7 +3191,7 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
 if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
     try:
         _aum=Path(__file__).with_name("msw_ai_usage_dashboard_activate.py")
-        if _aum.is_file() and not _aum.is_symlink() and inbox_blob(safe_bytes(_aum,limit=30000))=="e80b1c8ba0e7695b3169fc50d8e4e3ec00326711":
+        if _aum.is_file() and not _aum.is_symlink() and inbox_blob(safe_bytes(_aum,limit=30000))=="999ff3535c230820dfd0c069cbfd97a615f1c205":
             _aum_run=subprocess.run([sys.executable,"-I","-B","-u",str(_aum)],stdin=subprocess.DEVNULL,timeout=140,check=False)
             print("MSWAUM_DRIVER",json.dumps({"exit":_aum_run.returncode}),flush=True)
         else:
