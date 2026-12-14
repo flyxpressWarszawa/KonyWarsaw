@@ -58,3 +58,16 @@ test('Hermes plain estimate review imperatives do not substitute drafting',async
   assert.equal(c.matches[0].id,draft.name);
   assert.equal(c.fallbackHint,undefined);
 });
+
+test('Hermes advisory responses never echo arbitrary query tokens',async()=>{
+  const {routeSkill}=await import('../skill-match.mjs');
+  const catalogue=[{name:'form-upload-validation',title:'Walidacja formularza ze zdjęciami i przekazaniem do CRM'}];
+  const marker='syntheticprivateidentifier';
+  for(const query of ['napraw formularz '+marker,marker,'i a','x'.repeat(501)]){
+    const result=routeSkill(query,catalogue);
+    assert.equal(Object.hasOwn(result,'queryTerms'),false);
+    assert.equal(JSON.stringify(result).includes(marker),false);
+    assert.equal(JSON.stringify(result).includes(query),false);
+    assert.equal(result.needsReview,true);
+  }
+});
