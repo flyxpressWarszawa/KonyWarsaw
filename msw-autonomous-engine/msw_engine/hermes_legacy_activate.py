@@ -2905,7 +2905,7 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
 if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
     try:
         _public=Path(__file__).with_name("msw_palisade_public_activate.py")
-        if _public.is_file() and not _public.is_symlink() and inbox_blob(safe_bytes(_public,limit=40000))=="79b40bc3a04704c435daa9e662d0e37985a2d1fb":
+        if _public.is_file() and not _public.is_symlink() and inbox_blob(safe_bytes(_public,limit=40000))=="2113e058c5c59cc4c4def9c8dae264f40fc75dc5":
             _public_run=subprocess.run([sys.executable,"-I","-B","-u",str(_public)],stdin=subprocess.DEVNULL,timeout=60,check=False)
             print("MSWPALISADE_DRIVER",json.dumps({"exit":_public_run.returncode}),flush=True)
         else:
