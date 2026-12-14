@@ -3027,7 +3027,50 @@ def msw_audit_and_admit_bundled():
             f=src/filename
             if f.resolve()!=f or inbox_blob(safe_bytes(f))!=pin:return bundled_note("HOLD",name=name,reason="source_pin",file=filename)
         report=scan_plugin(src)
-        if report.verdict!="safe":return bundled_note("HOLD",name=name,reason="source_scanner",verdict=report.verdict,scanner=PLUGIN_SCANNER_VERSION)
+        # Owner authorized individual caution review on 2026-12-14. This is
+        # only for this exact, fully pinned built-in pattern library. Never
+        # relax the scanner or admit a critical finding / executable match.
+        reviewed_caution=False
+        if report.verdict!="safe":
+            import tokenize
+            from tools.skills_guard import _COMPILED_THREAT_PATTERNS
+            findings=[dict(file=f.file,line=f.line,id=f.pattern_id,severity=f.severity) for f in report.findings]
+            bundled_note("SCAN_FINDINGS",name=name,verdict=report.verdict,findings=findings[:45])
+            if report.verdict!="caution" or any(f.severity=="critical" for f in report.findings):
+                return bundled_note("HOLD",name=name,reason="source_scanner",verdict=report.verdict)
+            # Refuse any additional source, executable, asset or committed
+            # bytecode. The four exact files were reviewed independently.
+            actual_files=set()
+            for item in src.rglob("*"):
+                if item.is_symlink():return bundled_note("HOLD",name=name,reason="source_symlink")
+                if item.is_file():actual_files.add(item.relative_to(src).as_posix())
+            if actual_files!=set(BUNDLE_PINS):
+                return bundled_note("HOLD",name=name,reason="unreviewed_extra_files",extra_count=len(actual_files-set(BUNDLE_PINS)))
+            source=safe_bytes(src/"patterns.py").decode("utf-8-sig")
+            lines=source.splitlines()
+            tokens=list(tokenize.generate_tokens(io.StringIO(source).readline))
+            rules={}
+            for rx,pid,_,_,_ in _COMPILED_THREAT_PATTERNS:
+                rules.setdefault(pid,[]).append(rx)
+            highs=[f for f in report.findings if f.severity=="high"]
+            def purely_literal(f):
+                # The only eligible high findings are lexical matches inside
+                # string literals in the independently reviewed pattern table.
+                # Not even comments in other modules qualify. Invisible
+                # Unicode, structural/binary and unknown rules always HOLD.
+                if f.file!="patterns.py" or not 1<=f.line<=len(lines) or f.pattern_id not in rules:return False
+                line=lines[f.line-1]
+                matches=[x for rx in rules[f.pattern_id] for x in rx.finditer(line)]
+                if not matches:return False
+                return all(any(t.type==tokenize.STRING and t.start[0]<=f.line<=t.end[0]
+                    and (t.start[0]<f.line or t.start[1]<=x.start())
+                    and (t.end[0]>f.line or x.end()<=t.end[1]) for t in tokens) for x in matches)
+            if not highs or not all(purely_literal(f) for f in highs):
+                return bundled_note("HOLD",name=name,reason="unresolved_scanner_findings",reviewed_literal_count=sum(purely_literal(f) for f in highs),high_count=len(highs))
+            # The scanner itself remains unchanged. This is a per-version
+            # manual CAUTION review of false positives, not a global override.
+            reviewed_caution=True
+            bundled_note("CAUTION_REVIEWED_LITERAL_ONLY",name=name,high_count=len(highs),scanner=PLUGIN_SCANNER_VERSION,source_files=len(actual_files),original_verdict=report.verdict)
         source_hash=digest_folder(src)
         receipt=BUNDLE_STATE/"receipt.json"
         if receipt.exists():
@@ -3055,11 +3098,11 @@ def msw_audit_and_admit_bundled():
             atomic(cfg,after,original)
             actual=read_home_selection(HOME)
             if actual!=expected or gate_manifest(m,set(disabled)|set(quarantined),set(actual["plugins"]["enabled"])).action!="load":raise ValueError("readback")
-            with receipt.open("x") as f:json.dump(dict(name=name,version=m.version,state="configured_enabled",readback="OK",tree_sha256=source_hash,source="bundled",fixture="10/10"),f,sort_keys=True)
+            with receipt.open("x") as f:json.dump(dict(name=name,version=m.version,state="configured_enabled",readback="OK",tree_sha256=source_hash,source="bundled",fixture="10/10",scanner_verdict=report.verdict,reviewed_caution=reviewed_caution),f,sort_keys=True)
         except Exception as exc:
             if cfg.read_bytes()==after:atomic(cfg,original,after)
             return bundled_note("ROLLBACK",name=name,reason=type(exc).__name__)
-        bundled_note("PRODUCTION_ENABLED",name=name,version=m.version,source="bundled",readback="OK",mode="warnings_only",hooks=2,rules=25,other_settings_preserved=True)
+        bundled_note("PRODUCTION_ENABLED",name=name,version=m.version,source="bundled",readback="OK",mode="warnings_only",hooks=2,rules=25,scanner_verdict=report.verdict,reviewed_caution=reviewed_caution,other_settings_preserved=True)
 
 if __name__=="__main__":
     try:msw_audit_and_admit_bundled()
@@ -3080,3 +3123,50 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
             print("MSWATLASPOST_DRIVER HOLD source_guard",flush=True)
     except Exception as _post_exc:
         print("MSWATLASPOST_DRIVER HOLD "+type(_post_exc).__name__,flush=True)
+
+
+# Read-only audit of previously caution-held Atlas sources. Do not fetch,
+# import, run or enable these sources. No credentials, models or network.
+def msw_audit_held_caution():
+    if os.getenv("RENDER_SERVICE_ID")!=SERVICE:return
+    from tools.plugin_guard import scan_plugin,PLUGIN_SCANNER_VERSION
+    names={"ai-usage-monitor":"60627f37fbfcd576ed930b9853372dfe3f269f43",
+           "codex-chat-look":"fec73c8a8c837ee905a0f1fdebbaae7d680002ef",
+           "lithermes":"3a0d3ee1cd521f5c37e5be2da97fde21f2667d1e",
+           "mock-review":"e66a19990d2799e90c8a3e80c77d3dc25b300bc2"}
+    def emit(event,**data):
+        print("MSWCAUTIONREVIEW",event,json.dumps(data,ensure_ascii=True,sort_keys=True)[:5500],flush=True)
+    av=shutil.which("clamscan")
+    emit("SCANNER",hermes=PLUGIN_SCANNER_VERSION,clamav_available=bool(av),scope="local_staged_sources_only")
+    if not pdir(ATLAS):return emit("HOLD",reason="atlas_path")
+    receipts={x["plugin"]:x for x in (json.loads(l) for l in safe_bytes(ATLAS/"receipts.jsonl").decode().splitlines() if l.strip()) if isinstance(x.get("plugin"),str)}
+    profiles=ATLAS/"profiles"
+    if not pdir(profiles):return emit("HOLD",reason="profiles_path")
+    for name,pin in names.items():
+        try:
+            row=receipts.get(name,{})
+            if row.get("status")!="CAUTION" or row.get("revision")!=pin:
+                emit("HOLD",name=name,reason="receipt_or_pin",status=row.get("status"));continue
+            sources=[p/"plugins"/name for p in profiles.iterdir() if pdir(p) and pdir(p/"plugins") and pdir(p/"plugins"/name)]
+            if len(sources)!=1:
+                emit("HOLD",name=name,reason="staged_source_not_available" if not sources else "ambiguous_sources");continue
+            source=sources[0]
+            meta=json.loads(safe_bytes(source.parent/".install-metadata.json").decode("utf-8-sig")).get(name,{})
+            if meta.get("revision")!=pin or meta.get("pinned") is not True or meta.get("allow_removed"):
+                emit("HOLD",name=name,reason="local_integrity_unproven");continue
+            scan=scan_plugin(source)
+            findings=[dict(file=x.file,line=x.line,id=x.pattern_id,severity=x.severity) for x in scan.findings]
+            emit("STATIC_SCAN",name=name,verdict=scan.verdict,findings=findings[:40],count=len(findings))
+            if av:
+                # The existing antivirus, if installed, gets only this pinned
+                # candidate's source directory and no environment secrets.
+                env={"PATH":"/usr/bin:/bin","LANG":"C.UTF-8"}
+                try:
+                    p=subprocess.run([av,"--recursive","--infected","--no-summary","--max-filesize=10M","--max-scansize=20M",str(source)],env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=45)
+                    emit("ANTIVIRUS",name=name,exit=p.returncode,result={0:"no_detection",1:"detection"}.get(p.returncode,"scan_error"))
+                except (OSError,subprocess.TimeoutExpired):emit("ANTIVIRUS",name=name,result="unavailable_or_timeout")
+            emit("HOLD",name=name,reason="full_manual_review_required")
+        except Exception as exc:emit("HOLD",name=name,reason=type(exc).__name__)
+if __name__=="__main__":
+    try:msw_audit_held_caution()
+    except Exception as exc:print("MSWCAUTIONREVIEW STOP",type(exc).__name__,flush=True)
