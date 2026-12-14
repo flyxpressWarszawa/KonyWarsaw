@@ -67,7 +67,7 @@ def run_one(name,d,legacy):
     from hermes_yaml import safe_load,roundtrip_yaml
     from tools.plugin_guard import scan_plugin,PLUGIN_SCANNER_VERSION
     from pm.plugins_state import read_home_selection
-    state=BASE/("msw-atlas10b-"+name+"-20261214-r2")
+    state=BASE/("msw-atlas10b-"+name+("-20261214-r2" if name=="little-canary" else "-20261214-r1"))
     state.mkdir(mode=0o700,exist_ok=True)
     if not legacy.pdir(state) or state.stat().st_uid!=os.geteuid() or state.stat().st_mode&0o077:
         return note('HOLD',name,reason='state_path')
