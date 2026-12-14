@@ -1999,3 +1999,189 @@ if __name__ == "__main__":
             print("MSWATLAS10 HOLD "+json.dumps({"reason":"no_new_configured_receipt"}),flush=True)
     except Exception as _e:
         print("MSWATLAS10 HOLD "+json.dumps({"reason":type(_e).__name__}),flush=True)
+
+# Emotion Chip: pinned, strictly offline renderer preview, not a speech provider.
+EMO_STATE=BASE/"msw-atlas-emotion-preview-20261214-r1"
+EMO_REV="d6f9e9f2563f49d38b8832b4c3d5469ead8a40a6"
+EMO_PINS={"plugin.yaml":"75950c9bfdcb56d0f659ecc91367159b770f7064","__init__.py":"242c4e2f0f886d7d21e13b1c6c5f5bdcb54a8694","LICENSE":"b42296fa1bf4c32ed4480f5e388aff15b3be26a3","LICENSE-DATA":"e509169a1921be42c222469c005a0077d35dc0d3","emotion_chip/__init__.py":"537fb7db785632df519c22946119d4d602f73cb7","emotion_chip/model.py":"8c566fcf2c778ac958f43ef9d9a5c68758339282","emotion_chip/data.py":"b027c97ea3e7cff5566c042539d6bc2305e9d0db","emotion_chip/score.py":"fe8583d9f9ab8f079bd9d6eb37488ec743e459e4","emotion_chip/policy.py":"1c9e1d5e0230d328f079a98700a5105b9f08ab0c","emotion_chip/render/__init__.py":"9053fbb7568b2b3f1a7e17be2450404de8d5c8ea","emotion_chip/data/bundle.json":"25f724268e6f847f0f0b31816d6216a998674ee3"}
+EMO_CODE=r'''"""MSW offline preview of agent-authored delivery cues; Apache-2.0 upstream.
+No synthesis, credentials, provider registration, prompt injection or storage.
+"""
+import json
+from .emotion_chip.render import render
+from .emotion_chip.score import _scan
+
+NAME = 'msw_emotion_preview'
+DIALECTS = ('fish_s2', 'fish_drama3', 'eleven_v4', 'tagless', 'prose')
+SCHEMA = {'name': NAME, 'description': 'Preview explicit delivery cues in synthetic or sanitized text only. No audio, no external calls, no inferred emotion.', 'parameters': {'type': 'object', 'properties': {'score': {'type': 'string', 'maxLength': 2000}, 'dialect': {'type': 'string', 'enum': list(DIALECTS)}}, 'required': ['score', 'dialect'], 'additionalProperties': False}}
+
+def preview(args, **_):
+    if type(args) is not dict or set(args) != {'score', 'dialect'} or type(args['score']) is not str or type(args['dialect']) is not str:
+        return json.dumps({'ok': False, 'error': 'invalid_input'})
+    score, dialect = args['score'], args['dialect']
+    if len(score) > 2000 or dialect not in DIALECTS or any(ord(c) < 32 and c not in '\n\r\t' for c in score):
+        return json.dumps({'ok': False, 'error': 'bounds'})
+    depth = 0
+    for ch in score:
+        if ch == '[':
+            depth += 1
+            if depth > 12:
+                return json.dumps({'ok': False, 'error': 'nested_score'})
+        elif ch == ']':
+            depth = max(0, depth - 1)
+    if score.count('[') > 80:
+        return json.dumps({'ok': False, 'error': 'too_many_cues'})
+    try:
+        result = render(score, dialect, {'sounds': False, 'allow_speakers': False})
+        if type(result.text) is not str or len(result.text) > 6000 or result.dialect != dialect:
+            return json.dumps({'ok': False, 'error': 'render_bounds'})
+        return json.dumps({'ok': True, 'rendered': result.text, 'dialect': dialect, 'dropped_count': len(result.dropped), 'preview_only': True, 'audio': False, 'provider_calls': 0, 'stored': False}, ensure_ascii=True)
+    except (ValueError, TypeError, RecursionError, UnicodeError, IndexError, KeyError, OSError):
+        return json.dumps({'ok': False, 'error': 'render_failed'})
+    finally:
+        _scan.cache_clear()
+
+def register(ctx):
+    ctx.register_tool(name=NAME, toolset='msw_emotion_chip', schema=SCHEMA, handler=preview)
+'''
+EMO_CODE_SHA="b074372b31f0f8cb8e904492f80e9ec4bd14caa62eace88c61f3824555f324dd"
+EMO_FIXTURE=r'''import importlib.util, json, os, sys
+from pathlib import Path
+src = Path(sys.argv[1]).resolve()
+def deny(event, args):
+    if event.startswith(('socket.', 'subprocess.', 'sqlite3.')) or event in ('os.system', 'os.fork', 'os.posix_spawn', 'os.exec', 'os.rename', 'os.remove', 'os.mkdir'):
+        raise PermissionError('offline_fixture')
+    if event == 'open':
+        if len(args) > 2 and isinstance(args[2], int) and args[2] & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND):
+            raise PermissionError('write_fixture')
+        if isinstance(args[0], str) and args[0].startswith('/var/data/msw-hermes/home/'):
+            raise PermissionError('production_home')
+sys.addaudithook(deny)
+spec = importlib.util.spec_from_file_location('msw_emotion_fixture', src/'__init__.py', submodule_search_locations=[str(src)])
+m = importlib.util.module_from_spec(spec); sys.modules[spec.name] = m; spec.loader.exec_module(m)
+class C:
+    def register_tool(self, **kw): self.tool = kw
+c = C(); m.register(c)
+assert c.tool['name'] == 'msw_emotion_preview'
+f = c.tool['handler']
+def call(s, dialect='tagless'): return json.loads(f({'score': s, 'dialect': dialect}))
+r = call('Test MSW.'); assert r['ok'] and r['rendered'] == 'Test MSW.'
+assert r['preview_only'] and r['audio'] is False and r['provider_calls'] == 0 and not r['stored']
+r = call('[stress: ready].', 'eleven_v4'); assert r['ok'] and 'READY' in r['rendered']
+for d in m.DIALECTS:
+    r = call('Test MSW.', d); assert r['ok'] and r['dialect'] == d
+assert not call('x', 'unknown')['ok']
+assert not call('x' * 2001)['ok'] and not call('x\x00y')['ok']
+assert not call('[' * 13 + 'x' + ']' * 13)['ok'] and not call('[pause]' * 81)['ok']
+assert not json.loads(f({'score': 'x', 'dialect': 'tagless', 'provider': 'external'}))['ok']
+assert m._scan.cache_info().currsize == 0
+print('MSWEMOTION_FIXTURE_OK 10/10')
+'''
+EMO_FIXTURE_SHA="31f6e51bedab4dfc2e8af73f55b21a1eb5d0743a08b54692e06ade6d02320336"
+
+def emo_note(event,**details):
+    print("MSWEMOTION",event,json.dumps(details,sort_keys=True,separators=(",",":"))[:900],flush=True)
+
+def activate_emotion_preview():
+    if os.getenv("RENDER_SERVICE_ID")!=SERVICE:return
+    os.umask(0o077)
+    if not pdir(HOME) or not pdir(BASE) or not VENV.is_file():return emo_note("HOLD",reason="paths")
+    EMO_STATE.mkdir(mode=0o700,exist_ok=True)
+    if not pdir(EMO_STATE) or EMO_STATE.stat().st_uid!=os.geteuid() or EMO_STATE.stat().st_mode&0o077:return emo_note("HOLD",reason="state_path")
+    with os.fdopen(os.open(EMO_STATE/"lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600),"w") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if (EMO_STATE/"receipt.json").exists():return emo_note("DONE",reason="existing_receipt")
+        _activate_emotion_preview_locked()
+
+def _activate_emotion_preview_locked():
+    import copy
+    from hermes_yaml import safe_load,roundtrip_yaml
+    from tools.plugin_guard import scan_plugin,PLUGIN_SCANNER_VERSION
+    from pm.plugins_state import read_home_selection
+    name="emotion-chip";tool="msw_emotion_preview"
+    plugins=HOME/"plugins";config=HOME/"config.yaml";metadata=plugins/".install-metadata.json";dest=plugins/name
+    if not pdir(plugins) or config.resolve()!=config or metadata.resolve()!=metadata:return emo_note("HOLD",reason="profile_paths")
+    original=safe_bytes(config);metaraw=safe_bytes(metadata)
+    initial=safe_load(original);plugs=initial["plugins"];meta=json.loads(metaraw.decode("utf-8-sig"))
+    if re.search(rb"(?im)^\s*scan_on_install:\s*(false|no|off|0)\b",original):return emo_note("HOLD",reason="scanner_disabled")
+    enabled=list(plugs.get("enabled") or []);entries=plugs.get("entries") or {}
+    if name in enabled or name in entries or name in meta or name in (plugs.get("disabled") or []) or name in (plugs.get("disabled_by_update") or []) or os.path.lexists(dest):return emo_note("HOLD",reason="existing_or_owner_setting")
+    for other in plugins.iterdir():
+        if not pdir(other):continue
+        for mp in (other/"plugin.yaml",other/"plugin.json"):
+            if not mp.is_file():continue
+            manifest=safe_load(safe_bytes(mp))
+            if isinstance(manifest,dict) and (manifest.get("name")==name or tool in (manifest.get("provides_tools") or [])):return emo_note("HOLD",reason="manifest_collision")
+    src=ATLAS/"profiles"/"atlas"/"plugins"/name
+    if not pdir(src):return emo_note("HOLD",reason="source_missing")
+    receipts=[json.loads(line) for line in safe_bytes(ATLAS/"receipts.jsonl").decode().splitlines() if line.strip()]
+    if not any(x.get("plugin")==name and x.get("status")=="VERIFIED" and x.get("revision")==EMO_REV for x in receipts):return emo_note("HOLD",reason="receipt_mismatch")
+    rec=json.loads(safe_bytes(src.parent/".install-metadata.json").decode("utf-8-sig")).get(name,{})
+    if rec.get("revision")!=EMO_REV or rec.get("pinned") is not True or rec.get("allow_removed"):return emo_note("HOLD",reason="source_pin_mismatch")
+    inputs={}
+    for filename,pin in EMO_PINS.items():
+        p=src/filename
+        if p.resolve()!=p:return emo_note("HOLD",reason="source_path",file=filename)
+        data=safe_bytes(p)
+        if inbox_blob(data)!=pin:return emo_note("HOLD",reason="blob_mismatch",file=filename)
+        inputs[filename]=data
+    upstream_verdict=scan_plugin(src).verdict
+    if upstream_verdict!="safe":return emo_note("HOLD",reason="upstream_scanner_"+upstream_verdict)
+    if hashlib.sha256(EMO_CODE.encode()).hexdigest()!=EMO_CODE_SHA or hashlib.sha256(EMO_FIXTURE.encode()).hexdigest()!=EMO_FIXTURE_SHA:return emo_note("HOLD",reason="local_or_fixture_pin")
+    upstream=safe_load(inputs["plugin.yaml"])
+    if upstream.get("name")!=name or str(upstream.get("version"))!="0.3.5" or upstream.get("requires_hermes")!=">=0.22.2" or upstream.get("license")!="Apache-2.0":return emo_note("HOLD",reason="manifest")
+    manifest={"name":name,"label":"MSW Emotion Chip - offline delivery preview","version":"0.3.5+msw.1","description":"Offline renderer of explicit delivery cues only; no audio, provider, network, hooks, middleware or storage.","author":upstream.get("author"),"license":"Apache-2.0","kind":"standalone","manifest_version":1,"requires_hermes":upstream.get("requires_hermes"),"provides_tools":[tool],"provides_hooks":[],"capabilities":[]}
+    work=Path(tempfile.mkdtemp(prefix="batch-",dir=EMO_STATE));stage=work/name;stage.mkdir(mode=0o700)
+    (stage/"plugin.yaml").write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+"\n")
+    (stage/"__init__.py").write_text(EMO_CODE)
+    for filename in EMO_PINS:
+        if filename in ("plugin.yaml","__init__.py"):continue
+        output=stage/filename
+        output.parent.mkdir(parents=True,exist_ok=True)
+        output.write_bytes(inputs[filename])
+    (stage/"MSW_MODIFICATIONS.md").write_text("Limited offline preview of Emotion Chip 0.3.5, copyright Electric Sheep (100yenadmin), Apache-2.0 code and CC0 data. Preserves pinned original offline core and both license files; replaces manifest and root entry. All voice providers, hooks, middleware, setup and transport omitted. No speech synthesis, credentials or automatic actions. Upstream revision: "+EMO_REV+"\n")
+    for p in stage.rglob("*.py"):compile(p.read_bytes(),p.name,"exec")
+    verdict=scan_plugin(stage)
+    if verdict.verdict!="safe":return emo_note("HOLD",reason="local_scanner_"+verdict.verdict)
+    stagehash=digest_folder(stage);localrec=dict(rec)
+    localrec.update(msw_local_variant="emotion-offline-preview-v1",msw_upstream_revision=EMO_REV,msw_tree_sha256=stagehash)
+    loaded,why,count=test(name,stage,localrec)
+    if not loaded or count!=1:return emo_note("HOLD",reason="isolated_registration",registered=count,detail=str(why)[:120])
+    env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(work),HERMES_HOME=str(work),PYTHONDONTWRITEBYTECODE="1",PYTHONNOUSERSITE="1",HERMES_ENABLE_PROJECT_PLUGINS="0",NO_COLOR="1",LANG="C.UTF-8")
+    probe=subprocess.run([str(VENV),"-I","-B","-u","-c",EMO_FIXTURE,str(stage)],cwd=work,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=27)
+    if probe.returncode!=0 or b"MSWEMOTION_FIXTURE_OK 10/10" not in probe.stdout:return emo_note("HOLD",reason="offline_fixture",returncode=probe.returncode)
+    if digest_folder(stage)!=stagehash or config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):return emo_note("HOLD",reason="concurrent_change")
+    target=roundtrip_yaml().load(original.decode("utf-8-sig"));expected=copy.deepcopy(initial)
+    for obj in (target,expected):
+        obj["plugins"]["enabled"]=enabled+[name]
+        if obj["plugins"].get("entries") is None:obj["plugins"]["entries"]={}
+        obj["plugins"]["entries"][name]={"granted_capabilities":[],"allow_tool_override":False}
+    buf=io.StringIO();roundtrip_yaml().dump(target,buf);new=buf.getvalue().encode()
+    if safe_load(new)!=expected:return emo_note("HOLD",reason="config_roundtrip")
+    new_meta=dict(meta);new_meta[name]=localrec;new_meta_bytes=json.dumps(new_meta,ensure_ascii=False,sort_keys=True).encode()
+    (work/"config.before").write_bytes(original);(work/"metadata.before").write_bytes(metaraw)
+    emo_note("TEST_PASS",source_files=len(inputs),registered=count,fixture="offline_render_10_of_10",scanner=PLUGIN_SCANNER_VERSION)
+    installed=False
+    try:
+        if config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):raise ValueError("concurrent_change")
+        os.rename(stage,dest);installed=True
+        atomic(metadata,new_meta_bytes,metaraw);atomic(config,new,original)
+        selection=read_home_selection(HOME).get("plugins",{})
+        if name not in (selection.get("enabled") or []) or safe_load(config.read_bytes())!=expected or json.loads(metadata.read_text())!=new_meta or digest_folder(dest)!=stagehash:raise ValueError("readback")
+        receipt={"name":name,"version":"0.3.5+msw.1","state":"configured_enabled","upstream_revision":EMO_REV,"tree_sha256":stagehash,"registered":count,"fixture":"offline_render_10_of_10","readback":"OK"}
+        with (EMO_STATE/"receipt.json").open("x") as f:json.dump(receipt,f,sort_keys=True)
+    except Exception as exc:
+        try:
+            if config.read_bytes()==new:atomic(config,original,new)
+            if config.read_bytes()==original and metadata.read_bytes()==new_meta_bytes:atomic(metadata,metaraw,new_meta_bytes)
+            if installed and config.read_bytes()==original and metadata.read_bytes()==metaraw and digest_folder(dest)==stagehash:os.rename(dest,work/"rolled_back_emotion_preview")
+            emo_note("ROLLBACK",reason=type(exc).__name__,config_restored=config.read_bytes()==original,metadata_restored=metadata.read_bytes()==metaraw)
+        except Exception as e:emo_note("HOLD",reason="rollback_requires_review",detail=type(e).__name__)
+        return
+    emo_note("PRODUCTION_ENABLED",name=name,version="0.3.5+msw.1",registered=count,readback="OK",mode="offline_delivery_preview",other_settings_preserved=True)
+
+if __name__=="__main__":
+    try:activate_emotion_preview()
+    except Exception as exc:emo_note("STOP",reason=type(exc).__name__)
+
+
