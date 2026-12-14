@@ -11,4 +11,32 @@ test('Bell exact state and no hardware',async()=>{const [c,d]=await read('/api/q
 test('unconfigured message route refuses to pretend delivery',async()=>{const r=await fetch(base+'/api/peer/message',{method:'POST'});assert.equal(r.status,503)});
 test('refresh route requires server secret',async()=>{const r=await fetch(base+'/api/internal/refresh',{method:'POST'});assert.equal(r.status,403)});
 test('unknown path responds 404',async()=>{const [c]=await read('/api/no-such-path');assert.equal(c,404)});
+
+/* This suite is explicitly invoked by the existing immutable CI baseline.
+ * Synthetic metadata only; no external instructions, tools or customer data. */
+test('Hermes candidate router: four owner acceptance prompts stay read-only',async()=>{
+  const {routeSkill}=await import('../skill-match.mjs');
+  const catalogue=[
+    {name:'quote-drafter',title:'Opracowanie oferty i kosztorysu'},
+    {name:'repair-estimate-reviewer',title:'Kontrola kosztorysu naprawy samochodu',repo:'example/automotive-skills'},
+    {name:'form-upload-validation',title:'Walidacja formularza ze zdjęciami i przekazaniem do CRM'},
+    {name:'seo-sitemap-check',title:'Google Search Console: kontrola mapy witryny'}
+  ];
+  const cases=[
+    ['klient przysłał kosztorys, sprawdź zakres naprawy','estimate',null,'LOCAL_ESTIMATE_REVIEW_GUIDANCE'],
+    ['napraw formularz ze zdjęciami i przekazaniem do bazy','form','form-upload-validation',null],
+    ['mobilny spawacz wycena naprawy bramy','welding',null,'LOCAL_WELDING_GUIDANCE_REVIEW'],
+    ['Google Search Console mapa witryny','seo','seo-sitemap-check',null]
+  ];
+  for (const [query,domain,expected,hint] of cases){
+    const result=routeSkill(query,catalogue);
+    assert.equal(result.domain,domain,query);
+    assert.equal(result.needsReview,true,query);
+    assert.equal(result.matches[0]?.id??null,expected,query);
+    assert.equal(result.fallbackHint?.kind??null,hint,query);
+    assert.equal(result.status,expected?'CANDIDATES_ONLY':'NO_MATCH',query);
+    if(hint) assert.equal(result.fallbackHint.actionsExecuted,false,query);
+    assert(result.matches.every(x=>x.reviewRequired===true&&x.actionsExecuted===false),query);
+  }
+});
 test('cleanup',()=>{m.server.close()});
