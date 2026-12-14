@@ -7,7 +7,7 @@ from pathlib import Path
 BASE=Path("/var/data/msw-hermes")
 HOME=BASE/"home"
 ATLAS=BASE/"atlas-20261214-a2"
-STATE=BASE/"msw-legacy-activation-20261214-r7"
+STATE=BASE/"msw-legacy-activation-20261214-r8"
 VENV=BASE/"envs/v0.23.0-2bd378ed1b8d/bin/python"
 SERVICE="srv-dbltdb9srm7s73ec0v00"
 
@@ -79,9 +79,11 @@ def blocked(event,args):
         mode=args[1] if len(args)>1 else None
         flags=args[2] if len(args)>2 and isinstance(args[2],int) else 0
         readonly=mode in (None,'r','rb') and not flags&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND)
-        trusted_runtime=Path('/var/data/msw-hermes/home/tools/python-3.14.9').resolve()
         source=Path(args[0])
-        if readonly and source.suffix in ('.py','.pyc','.so','.pth','.json','.pyi') and source.resolve().is_relative_to(trusted_runtime):
+        trusted_runtime=(len(rel)>=4 and rel[0]=='tools' and
+                         (rel[1]=='python' or rel[1].startswith('python-3.14.9')) and
+                         '..' not in rel and not set(rel)&{'.ssh','.aws','vault','secrets'})
+        if readonly and trusted_runtime and source.suffix in ('.py','.pyc','.so','.pth','.json','.pyi'):
             return
         raise PermissionError('blocked_'+(rel[0] if rel else 'none')+'_'+(rel[1] if len(rel)>1 else 'none')+'_'+('RO' if readonly else 'WR')+'_'+str(mode)[:6]+'_'+str(flags & os.O_ACCMODE)+'_'+Path(args[0]).name[:24])
 sys.addaudithook(blocked)
