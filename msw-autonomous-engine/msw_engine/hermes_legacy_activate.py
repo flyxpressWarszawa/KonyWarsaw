@@ -2201,3 +2201,212 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
             print("MSWUSAGEHOOK_DRIVER HOLD script_missing",flush=True)
     except Exception as _usage_exc:
         print("MSWUSAGEHOOK_DRIVER HOLD "+type(_usage_exc).__name__,flush=True)
+
+
+# Plan Mode: preserve the pinned native planning/approval engine, scoped to the
+# interactive operator console. Never expose plan history to customer channels.
+PLAN_STATE=BASE/"msw-atlas-plan-mode-20261214-r1"
+PLAN_REV="75fa9e5be8e80438079970d36d63cfa85bf6cf69"
+PLAN_PINS={
+    "plugin.yaml":"ebb1da8a9293dbc8e696dc8d4b84ce72cc6eae6a",
+    "__init__.py":"00345caa8d2dee577633aa894970daaacb76f1",
+    "plan_mode/__init__.py":"a6709ad2daf82be0fd7b21f23aac04f13e26d6a3",
+    "plan_mode/plugin.py":"1ebcfd3290848d2230f0361499be002a89dcf642",
+    "plan_mode/approval.py":"705d706922d489cbc2a33984540967611b91116f",
+    "plan_mode/resume.py":"0d161695033bdf81b1290e7597825d2de8c5e2fe",
+    "plan_mode/progress_card.py":"d722944db39364341953ed28eef84bf3936ab713",
+    "plan_mode/render.py":"20e83e86677726cd562529d383c0722cac325c1a",
+    "LICENSE":"ba1cc963b991afae97132886a09fc9f8bea37e87",
+}
+PLAN_PINS["__init__.py"]="00345caa8d2dee577633aa89499470daaacb76f1"
+PLAN_ENTRY=r'''"""MSW operator-console adapter of MIT Plan Mode, 100yenadmin.
+The native engine and human approval implementation are unchanged.
+"""
+import functools
+import json
+import sys
+
+def _operator_console(ctx):
+    try:
+        from gateway.session_context import get_session_env
+        cli=getattr(ctx._manager,"_cli_ref",None)
+        if cli is None or getattr(cli,"_single_query_mode",True):
+            return False
+        platform=str(get_session_env("HERMES_SESSION_PLATFORM","") or "").strip().lower()
+        cron=str(get_session_env("HERMES_CRON_SESSION","") or "").strip().lower()
+        if platform not in ("","cli","terminal") or cron in ("1","true","yes","on"):
+            return False
+        return bool(sys.stdin.isatty() and sys.stdout.isatty())
+    except Exception:
+        return False
+
+class OperatorContext:
+    def __init__(self,ctx):
+        self._ctx=ctx
+    def __getattr__(self,key):
+        return getattr(self._ctx,key)
+    def _guard(self,callback,denied):
+        @functools.wraps(callback)
+        def run(*args,**kwargs):
+            if not _operator_console(self._ctx):
+                return denied
+            return callback(*args,**kwargs)
+        return run
+    def register_tool(self,*,handler,**kwargs):
+        return self._ctx.register_tool(handler=self._guard(handler,json.dumps({"error":"operator_console_only"})),**kwargs)
+    def register_command(self,name,handler,*args,**kwargs):
+        return self._ctx.register_command(name,self._guard(handler,"Plan Mode: operator console only."),*args,**kwargs)
+    def register_hook(self,name,callback,**kwargs):
+        return self._ctx.register_hook(name,self._guard(callback,None),**kwargs)
+    def register_system_prompt_section(self,*args,**kwargs):
+        return None
+    def register_skill(self,*args,**kwargs):
+        return None
+
+def register(ctx):
+    from .plan_mode.plugin import PlanModePlugin
+    PlanModePlugin(OperatorContext(ctx)).register()
+'''
+PLAN_FIXTURE=r'''import importlib.util,json,sys
+from pathlib import Path
+src=Path(sys.argv[1])
+def deny(event,args):
+    if event.startswith(("socket.","subprocess.")) or event in ("os.system","os.exec","os.fork","os.posix_spawn"):
+        raise PermissionError("offline_fixture")
+sys.addaudithook(deny)
+spec=importlib.util.spec_from_file_location("msw_plan_fixture",src/"__init__.py",submodule_search_locations=[str(src)])
+m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=m;spec.loader.exec_module(m)
+class C:
+    def __init__(self):self.h={};self.c={};self.t={}
+    def register_hook(self,n,f,**kw):self.h[n]=f
+    def register_command(self,n,f,*a,**kw):self.c[n]=f
+    def register_tool(self,**kw):self.t[kw["name"]]=kw["handler"]
+c=C();p=m.OperatorContext(c)
+def forbidden(*a,**kw):raise AssertionError("nonoperator_callback")
+p.register_hook("test",forbidden)
+p.register_command("test",forbidden)
+p.register_tool(name="test",handler=forbidden)
+assert c.h["test"]() is None
+assert c.c["test"]("")=="Plan Mode: operator console only."
+assert json.loads(c.t["test"]({}))["error"]=="operator_console_only"
+from msw_plan_fixture.plan_mode.approval import DecisionLedger,is_human_approval
+l=DecisionLedger();key="plan-mode:fixture:1"
+l.mark_inflight(key,"fixture")
+l.record_presented(pattern_key="plugin_rule:"+key,tool_call_id="fixture")
+l.record_response(pattern_key="plugin_rule:"+key,choice="deny",tool_call_id="fixture")
+assert not is_human_approval(l.take(key),"fixture")
+assert l.take(key) is None
+l.mark_inflight(key,"fixture")
+l.record_presented(pattern_key="plugin_rule:"+key,tool_call_id="fixture")
+l.record_response(pattern_key="plugin_rule:"+key,choice="once",tool_call_id="fixture")
+e=l.take(key)
+assert is_human_approval(e,"fixture")
+assert not is_human_approval(e,"different")
+assert not is_human_approval(dict(e,cancelled=True),"fixture")
+print("MSWPLAN_FIXTURE_OK")
+'''
+def plan_note(event,**details):
+    print("MSWPLANMODE",event,json.dumps(details,sort_keys=True,separators=(",",":"))[:900],flush=True)
+
+def activate_plan_mode():
+    global STATE
+    if os.getenv("RENDER_SERVICE_ID")!=SERVICE:return
+    os.umask(0o077)
+    if not pdir(HOME) or not pdir(BASE) or not VENV.is_file():return plan_note("HOLD",reason="paths")
+    PLAN_STATE.mkdir(mode=0o700,exist_ok=True)
+    if not pdir(PLAN_STATE) or PLAN_STATE.stat().st_uid!=os.geteuid() or PLAN_STATE.stat().st_mode&0o077:return plan_note("HOLD",reason="state_path")
+    with os.fdopen(os.open(PLAN_STATE/"lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600),"w") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        receipt_path=PLAN_STATE/"receipt.json"
+        if receipt_path.exists():return plan_note("DONE",reason="existing_receipt")
+        old=STATE;STATE=PLAN_STATE
+        try:_activate_plan_mode_locked()
+        finally:STATE=old
+
+def _activate_plan_mode_locked():
+    import copy
+    from hermes_yaml import safe_load,roundtrip_yaml
+    from tools.plugin_guard import scan_plugin,PLUGIN_SCANNER_VERSION
+    from pm.plugins_state import read_home_selection
+    name="plan-mode";plugins=HOME/"plugins";config=HOME/"config.yaml";metadata=plugins/".install-metadata.json";dest=plugins/name
+    def hold(reason,**kw):return plan_note("HOLD",reason=reason,**kw)
+    if not pdir(plugins) or config.resolve()!=config or metadata.resolve()!=metadata:return hold("profile_paths")
+    original=safe_bytes(config);metaraw=safe_bytes(metadata)
+    initial=safe_load(original);plugs=initial["plugins"];meta=json.loads(metaraw.decode("utf-8-sig"))
+    if re.search(rb"(?im)^\s*scan_on_install:\s*(false|no|off|0)\b",original):return hold("scanner_disabled")
+    enabled=list(plugs.get("enabled") or []);entries=plugs.get("entries") or {}
+    if name in enabled or name in entries or name in meta or name in (plugs.get("disabled") or []) or name in (plugs.get("disabled_by_update") or []) or os.path.lexists(dest):return hold("existing_or_owner_setting")
+    for other in plugins.iterdir():
+        if not pdir(other):continue
+        for mp in (other/"plugin.yaml",other/"plugin.json"):
+            if not mp.is_file():continue
+            manifest=safe_load(safe_bytes(mp))
+            if isinstance(manifest,dict) and (manifest.get("name")==name or "plan_mode" in (manifest.get("provides_tools") or []) or "planmode" in (manifest.get("provides_commands") or [])):return hold("manifest_collision")
+    src=ATLAS/"profiles"/"atlas"/"plugins"/name
+    if not pdir(src):return hold("source_missing")
+    records=[json.loads(line) for line in safe_bytes(ATLAS/"receipts.jsonl").decode().splitlines() if line.strip()]
+    if not any(x.get("plugin")==name and x.get("status")=="VERIFIED" and x.get("revision")==PLAN_REV for x in records):return hold("receipt_mismatch")
+    rec=json.loads(safe_bytes(src.parent/".install-metadata.json").decode("utf-8-sig")).get(name,{})
+    if rec.get("revision")!=PLAN_REV or rec.get("pinned") is not True or rec.get("allow_removed"):return hold("source_pin_mismatch")
+    inputs={}
+    for filename,pin in PLAN_PINS.items():
+        p=src/filename
+        if p.resolve()!=p:return hold("source_path",file=filename)
+        data=safe_bytes(p)
+        if inbox_blob(data)!=pin:return hold("blob_mismatch",file=filename)
+        inputs[filename]=data
+    verdict=scan_plugin(src)
+    if verdict.verdict!="safe":return hold("upstream_scanner_"+verdict.verdict)
+    manifest=safe_load(inputs["plugin.yaml"])
+    if manifest.get("name")!=name or str(manifest.get("version"))!="1.7.0":return hold("manifest")
+    if manifest.get("requires_env") or manifest.get("python_dependencies"):return hold("unexpected_dependencies")
+    manifest.update(version="1.7.0+msw.1",description="MSW operator-console-only native Plan Mode. Existing human approval gates preserved; no client or cron callbacks.",license="MIT")
+    work=Path(tempfile.mkdtemp(prefix="batch-",dir=PLAN_STATE));stage=work/name;stage.mkdir(mode=0o700)
+    for filename,data in inputs.items():
+        if filename=="__init__.py":data=PLAN_ENTRY.encode()
+        elif filename=="plugin.yaml":data=(json.dumps(manifest,ensure_ascii=False,indent=2)+"\n").encode()
+        target_file=stage/filename;target_file.parent.mkdir(parents=True,exist_ok=True)
+        if filename.endswith(".py"):compile(data,filename,"exec")
+        target_file.write_bytes(data)
+    local=scan_plugin(stage)
+    if local.verdict!="safe":return hold("local_scanner_"+local.verdict)
+    stagehash=digest_folder(stage);localrec=dict(rec)
+    localrec.update(msw_local_variant="plan-mode-operator-console-v1",msw_upstream_revision=PLAN_REV,msw_tree_sha256=stagehash)
+    loaded,why,count=test(name,stage,localrec)
+    if not loaded or count<14:return hold("isolated_registration",registered=count,detail=str(why)[:120])
+    env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(work),HERMES_HOME=str(work),PYTHONDONTWRITEBYTECODE="1",PYTHONNOUSERSITE="1",HERMES_ENABLE_PROJECT_PLUGINS="0",NO_COLOR="1",LANG="C.UTF-8")
+    probe=subprocess.run([str(VENV),"-I","-B","-u","-c",PLAN_FIXTURE,str(stage)],cwd=work,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=27)
+    if probe.returncode!=0 or b"MSWPLAN_FIXTURE_OK" not in probe.stdout:return hold("offline_operator_and_approval_fixture",returncode=probe.returncode)
+    if digest_folder(stage)!=stagehash or config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):return hold("concurrent_change")
+    target=roundtrip_yaml().load(original.decode("utf-8-sig"));expected=copy.deepcopy(initial)
+    for obj in (target,expected):
+        obj["plugins"]["enabled"]=enabled+[name]
+        if obj["plugins"].get("entries") is None:obj["plugins"]["entries"]={}
+        obj["plugins"]["entries"][name]={"granted_capabilities":[],"allow_tool_override":False,"settings":{"agent_hint":False,"progress_card":False,"footer":"off","allow_commits":False,"plan_profile":"classic"}}
+    buf=io.StringIO();roundtrip_yaml().dump(target,buf);new=buf.getvalue().encode()
+    if safe_load(new)!=expected:return hold("config_roundtrip")
+    new_meta=dict(meta);new_meta[name]=localrec;new_meta_bytes=json.dumps(new_meta,ensure_ascii=False,sort_keys=True).encode()
+    (work/"config.before").write_bytes(original);(work/"metadata.before").write_bytes(metaraw)
+    plan_note("TEST_PASS",source_files=len(inputs),registered=count,fixture="operator_console_and_human_approval",scanner=PLUGIN_SCANNER_VERSION)
+    installed=False
+    try:
+        if config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):raise ValueError("concurrent_change")
+        os.rename(stage,dest);installed=True
+        atomic(metadata,new_meta_bytes,metaraw);atomic(config,new,original)
+        selection=read_home_selection(HOME).get("plugins",{})
+        if name not in (selection.get("enabled") or []) or safe_load(config.read_bytes())!=expected or json.loads(metadata.read_text())!=new_meta or digest_folder(dest)!=stagehash:raise ValueError("readback")
+        receipt=dict(name=name,version="1.7.0+msw.1",state="configured_enabled",upstream_revision=PLAN_REV,tree_sha256=stagehash,registered=count,mode="operator_console_only",readback="OK")
+        with (PLAN_STATE/"receipt.json").open("x") as f:json.dump(receipt,f,sort_keys=True)
+    except Exception as exc:
+        try:
+            if config.read_bytes()==new:atomic(config,original,new)
+            if config.read_bytes()==original and metadata.read_bytes()==new_meta_bytes:atomic(metadata,metaraw,new_meta_bytes)
+            if installed and config.read_bytes()==original and metadata.read_bytes()==metaraw and digest_folder(dest)==stagehash:os.rename(dest,work/"rolled_back_plan_mode")
+            plan_note("ROLLBACK",reason=type(exc).__name__,config_restored=config.read_bytes()==original,metadata_restored=metadata.read_bytes()==metaraw)
+        except Exception as e:hold("rollback_requires_review",detail=type(e).__name__)
+        return
+    plan_note("PRODUCTION_ENABLED",name=name,version="1.7.0+msw.1",registered=count,readback="OK",mode="operator_console_only",other_settings_preserved=True)
+
+if __name__=="__main__":
+    try:activate_plan_mode()
+    except Exception as exc:plan_note("STOP",reason=type(exc).__name__)
