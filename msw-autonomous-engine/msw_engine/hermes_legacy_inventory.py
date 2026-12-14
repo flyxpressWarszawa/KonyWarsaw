@@ -126,3 +126,27 @@ if __name__=="__main__":
                     })
         except Exception as exc:
             info("DISK_HOUSEKEEPING_ERROR", type(exc).__name__)
+
+    # MSW disk housekeeping r2 — bounded archive audit and scratch cleanup
+    if os.getenv("RENDER_SERVICE_ID") == "srv-dbltdb9srm7s73ec0v00":
+        try:
+            from importlib.util import module_from_spec, spec_from_file_location
+            source2 = Path(__file__).resolve().with_name("disk_housekeeping_v2.py")
+            if not source2.is_file() or source2.is_symlink():
+                info("DISK_HOUSEKEEPING_V2", "source_missing")
+            else:
+                spec2 = spec_from_file_location("msw_disk_housekeeping_v2_once", source2)
+                if spec2 is None or spec2.loader is None:
+                    info("DISK_HOUSEKEEPING_V2", "loader_missing")
+                else:
+                    module2 = module_from_spec(spec2)
+                    spec2.loader.exec_module(module2)
+                    outcome2 = module2.run_once()
+                    info("DISK_HOUSEKEEPING_V2", {
+                        "state": outcome2.get("state"),
+                        "deleted_files": outcome2.get("deleted_expired_scratch_or_verified_copies", 0),
+                        "free_delta_bytes": outcome2.get("available_delta_bytes", 0),
+                        "archive_duplicates_readonly": outcome2.get("redundant_archive_items_readonly", 0),
+                    })
+        except Exception as exc:
+            info("DISK_HOUSEKEEPING_V2_ERROR", type(exc).__name__)
