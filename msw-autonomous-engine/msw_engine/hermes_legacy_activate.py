@@ -228,7 +228,7 @@ def main():
                             static_ok=False
                             if name in ("accent-picker","minimalist-themes"):
                                 def gitblob(blob):
-                                    return hashlib.sha1(("blob "+str(len(blob))+"\\0").encode().replace(b"\\0",b"\\x00")+blob).hexdigest()
+                                    return hashlib.sha1(b"blob "+str(len(blob)).encode()+bytes([0])+blob).hexdigest()
                                 manifest_pin={"accent-picker":"b20c982192a408e58aeb4ea14900402091f11418",
                                               "minimalist-themes":"0ad93f22eef54b4067c36315f092a0de18821f53"}
                                 entry=folder/"__init__.py"
