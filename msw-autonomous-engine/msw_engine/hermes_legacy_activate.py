@@ -302,6 +302,247 @@ def main():
     (STATE/"receipt.json").write_text(json.dumps({"names":names,"count":len(names),"state":"configured_enabled","tools_probed":True}))
     note("PRODUCTION_ENABLED",count=len(names),names=names,readback="OK",other_settings_preserved=True)
 
+
+# Atlas batch: pinned Nous Research Inbox, with a privacy-preserving chat interface.
+# The upstream CLI is preserved for the operator. Chat returns counts only.
+INBOX_STATE=BASE/"msw-atlas-inbox-20261214-r1"
+INBOX_REV="f9fd3a3f3990369e7a8b01eccc7fd2eba9f10bc7"
+INBOX_PINS={
+    "plugin.yaml":"5aec21d5c444c9017eff35b33cdb5049d7de65a9",
+    "__init__.py":"f712209c6464e7b5c6c893b04e6b744b9accc972",
+    "cli.py":"be977c368376b6e32ea178c110567e009a5d55f1",
+    "report.py":"fb04f89268873f262b5ce55a9e506b40e66f2e1e",
+    "collectors.py":"8893993c368e0265b16aa9c152767c105abdb586",
+    "LICENSE":"5700b997827973cb0eb6d84a2782bb08a5872434",
+}
+INBOX_WRAPPER=r'''"""MSW adaptation of the MIT-licensed Nous Research Inbox (2026).
+Full read-only report: operator CLI. In-chat command: aggregate counts only.
+No background hooks, messaging, or model tools are registered.
+"""
+import json
+
+def _summary(raw_args=""):
+    from .report import build_inbox
+    data=build_inbox()
+    return json.dumps({
+        "needs_attention":len(data.get("attention") or []),
+        "in_progress":len(data.get("in_progress") or []),
+        "finished_undelivered":len(data.get("finished_undelivered") or []),
+        "scheduled":sum(bool(x.get("enabled") and not x.get("paused") and x.get("next_run_at")) for x in data.get("cron") or []),
+        "open_sessions":len(data.get("sessions") or []),
+        "unavailable_sources":sum(x!="read" for x in (data.get("sources") or {}).values()),
+    },ensure_ascii=False)
+
+def register(ctx):
+    from .cli import DESCRIPTION,HELP,handle,setup_parser
+    ctx.register_cli_command("inbox",help=HELP,setup_fn=setup_parser,
+        handler_fn=handle,description=DESCRIPTION)
+    ctx.register_command("inbox",handler=_summary,
+        description="MSW: read-only aggregate counts for work, cron and sessions; no conversation contents.",
+        args_hint="")
+'''
+INBOX_FIXTURE=r'''import importlib.util,json,os,sys
+from pathlib import Path
+src=Path(sys.argv[1])
+def deny_external(event,args):
+    if event in ("socket.connect","socket.sendto","socket.bind","socket.getaddrinfo",
+                 "os.system","subprocess.Popen","os.fork","os.posix_spawn","os.exec"):
+        raise PermissionError("offline")
+    if event=="open" and isinstance(args[0],str) and args[0].startswith("/var/data/msw-hermes/home/"):
+        rel=Path(args[0][len("/var/data/msw-hermes/home/"):]).parts
+        flags=args[2] if len(args)>2 and isinstance(args[2],int) else 0
+        mode=args[1] if len(args)>1 else None
+        readonly=mode in (None,"r","rb") and not flags&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND)
+        if readonly and len(rel)>=4 and rel[0]=="tools" and (rel[1]=="python" or rel[1].startswith("python-3.14.9")) and ".." not in rel and not set(rel)&{".ssh",".aws","vault","secrets"} and Path(args[0]).suffix in (".py",".pyc",".so",".pth",".json",".pyi"):
+            return
+        raise PermissionError("production_home")
+sys.addaudithook(deny_external)
+spec=importlib.util.spec_from_file_location("msw_inbox_fixture",src/"__init__.py",submodule_search_locations=[str(src)])
+m=importlib.util.module_from_spec(spec)
+sys.modules[spec.name]=m
+spec.loader.exec_module(m)
+out=m._summary("")
+d=json.loads(out)
+assert d["needs_attention"]==1 and d["scheduled"]==1 and d["in_progress"]==0
+assert "PRIVATE_FIXTURE" not in out
+assert set(d)=={"needs_attention","in_progress","finished_undelivered","scheduled","open_sessions","unavailable_sources"}
+print("MSWINBOX_FIXTURE_OK")
+'''
+
+def inbox_note(event,**details):
+    print("MSWINBOX",event,json.dumps(details,sort_keys=True,separators=(",",":"))[:900],flush=True)
+
+def inbox_blob(data):
+    return hashlib.sha1(b"blob "+str(len(data)).encode()+bytes([0])+data).hexdigest()
+
+def activate_inbox():
+    if os.getenv("RENDER_SERVICE_ID")!=SERVICE:
+        return
+    os.umask(0o077)
+    if not pdir(HOME) or not pdir(BASE) or not VENV.is_file():
+        inbox_note("STOP",reason="paths")
+        return
+    INBOX_STATE.mkdir(mode=0o700,exist_ok=True)
+    fd=os.open(INBOX_STATE/"lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    fcntl.flock(fd,fcntl.LOCK_EX)
+    if (INBOX_STATE/"receipt.json").exists():
+        inbox_note("DONE",reason="existing_receipt")
+        return
+    from hermes_yaml import safe_load,roundtrip_yaml
+    from tools.plugin_guard import scan_plugin,PLUGIN_SCANNER_VERSION
+    from pm.plugins_state import read_home_selection
+    import copy
+    config=HOME/"config.yaml"
+    plugins=HOME/"plugins"
+    metadata=plugins/".install-metadata.json"
+    dest=plugins/"inbox"
+    original=safe_bytes(config)
+    metaraw=safe_bytes(metadata)
+    initial=safe_load(original)
+    plugs=initial["plugins"]
+    enabled=list(plugs.get("enabled") or [])
+    entries=plugs.get("entries") or {}
+    meta=json.loads(metaraw.decode("utf-8-sig"))
+    if ("inbox" in enabled or "inbox" in entries or "inbox" in meta
+        or "inbox" in (plugs.get("disabled") or [])
+        or "inbox" in (plugs.get("disabled_by_update") or [])
+        or os.path.lexists(dest)):
+        inbox_note("HOLD",reason="existing_or_owner_setting")
+        return
+    for other in plugins.iterdir():
+        if not pdir(other):
+            continue
+        for manifest_path in (other/"plugin.yaml",other/"plugin.json"):
+            if not manifest_path.is_file():
+                continue
+            manifest=safe_load(safe_bytes(manifest_path))
+            if isinstance(manifest,dict) and (manifest.get("name")=="inbox" or "inbox" in (manifest.get("provides_commands") or [])):
+                inbox_note("HOLD",reason="manifest_collision")
+                return
+    src=ATLAS/"profiles"/"atlas"/"plugins"/"inbox"
+    if not pdir(src):
+        inbox_note("HOLD",reason="source_missing")
+        return
+    receipts=[json.loads(line) for line in (ATLAS/"receipts.jsonl").read_text().splitlines() if line.strip()]
+    if not any(x.get("plugin")=="inbox" and x.get("status")=="VERIFIED" and x.get("revision")==INBOX_REV for x in receipts):
+        inbox_note("HOLD",reason="receipt_mismatch")
+        return
+    rec=json.loads(safe_bytes(src.parent/".install-metadata.json").decode("utf-8-sig")).get("inbox",{})
+    if rec.get("revision")!=INBOX_REV or rec.get("pinned") is not True or rec.get("allow_removed"):
+        inbox_note("HOLD",reason="source_pin_mismatch")
+        return
+    inputs={}
+    for filename,pin in INBOX_PINS.items():
+        data=safe_bytes(src/filename)
+        if inbox_blob(data)!=pin:
+            inbox_note("HOLD",reason="blob_mismatch",file=filename)
+            return
+        inputs[filename]=data
+    upstream=scan_plugin(src)
+    if upstream.verdict!="safe":
+        inbox_note("HOLD",reason="upstream_security_"+upstream.verdict)
+        return
+    work=Path(tempfile.mkdtemp(prefix="batch-",dir=INBOX_STATE))
+    stage=work/"inbox"
+    stage.mkdir(mode=0o700)
+    for filename,data in inputs.items():
+        if filename=="__init__.py":
+            data=INBOX_WRAPPER.encode()
+        elif filename=="plugin.yaml":
+            data=data.replace(b"version: 0.1.1",b"version: 0.1.1+msw.1",1)
+            if b"version: 0.1.1+msw.1" not in data:
+                inbox_note("HOLD",reason="manifest_version")
+                return
+        if filename.endswith(".py"):
+            compile(data,filename,"exec")
+        (stage/filename).write_bytes(data)
+    local=scan_plugin(stage)
+    if local.verdict!="safe":
+        inbox_note("HOLD",reason="local_security_"+local.verdict)
+        return
+    stagehash=digest_folder(stage)
+    localrec=dict(rec)
+    localrec["msw_local_variant"]="inbox-counts-only-chat-v1"
+    localrec["msw_upstream_revision"]=INBOX_REV
+    localrec["msw_tree_sha256"]=stagehash
+    loaded,why,count=test("inbox",stage,localrec)
+    if not loaded or count<1:
+        inbox_note("HOLD",reason="isolated_registration",registered=count,detail=str(why)[:120])
+        return
+    fixture=work/"fixture"
+    fixture.mkdir(mode=0o700)
+    (fixture/"cron").mkdir()
+    (fixture/"cron"/"jobs.json").write_text(json.dumps({"jobs":[
+        {"id":"fixture","name":"PRIVATE_FIXTURE","enabled":True,"last_status":"failed",
+         "last_error":"PRIVATE_FIXTURE","next_run_at":"2030-01-01T00:00:00Z"}]}))
+    env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(fixture),
+        HERMES_HOME=str(fixture),HERMES_KANBAN_HOME=str(fixture),
+        HERMES_KANBAN_DB=str(fixture/"kanban.db"),PYTHONDONTWRITEBYTECODE="1",
+        PYTHONNOUSERSITE="1",HERMES_ENABLE_PROJECT_PLUGINS="0",NO_COLOR="1",LANG="C.UTF-8")
+    probe=subprocess.run([str(VENV),"-I","-B","-u","-c",INBOX_FIXTURE,str(stage)],
+        cwd=fixture,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=27)
+    if probe.returncode!=0 or b"MSWINBOX_FIXTURE_OK" not in probe.stdout:
+        inbox_note("HOLD",reason="offline_privacy_fixture",returncode=probe.returncode)
+        return
+    if digest_folder(stage)!=stagehash or config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):
+        inbox_note("HOLD",reason="concurrent_change")
+        return
+    target=roundtrip_yaml().load(original.decode("utf-8-sig"))
+    target["plugins"]["enabled"]=enabled+["inbox"]
+    if target["plugins"].get("entries") is None:
+        target["plugins"]["entries"]={}
+    target["plugins"]["entries"]["inbox"]={"granted_capabilities":[],"allow_tool_override":False}
+    buf=io.StringIO()
+    roundtrip_yaml().dump(target,buf)
+    new=buf.getvalue().encode()
+    expected=copy.deepcopy(initial)
+    expected["plugins"]["enabled"]=enabled+["inbox"]
+    if expected["plugins"].get("entries") is None:
+        expected["plugins"]["entries"]={}
+    expected["plugins"]["entries"]["inbox"]={"granted_capabilities":[],"allow_tool_override":False}
+    if safe_load(new)!=expected:
+        inbox_note("HOLD",reason="config_roundtrip")
+        return
+    new_meta=dict(meta)
+    new_meta["inbox"]=localrec
+    new_meta_bytes=json.dumps(new_meta,ensure_ascii=False,sort_keys=True).encode()
+    (work/"config.before").write_bytes(original)
+    (work/"metadata.before").write_bytes(metaraw)
+    inbox_note("TEST_PASS",source_files=len(inputs),registered=count,fixture="counts_only",scanner=PLUGIN_SCANNER_VERSION)
+    installed=False
+    try:
+        if config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):
+            raise ValueError("concurrent_change")
+        os.rename(stage,dest)
+        installed=True
+        atomic(metadata,new_meta_bytes,metaraw)
+        atomic(config,new,original)
+        readback=read_home_selection(HOME).get("plugins",{})
+        if "inbox" not in (readback.get("enabled") or []) or safe_load(config.read_bytes())!=expected or json.loads(metadata.read_text())!=new_meta or digest_folder(dest)!=stagehash:
+            raise ValueError("readback")
+        receipt={"name":"inbox","version":"0.1.1+msw.1","state":"configured_enabled",
+            "upstream_revision":INBOX_REV,"tree_sha256":stagehash,"registered":count,
+            "fixture":"counts_only","readback":"OK"}
+        (INBOX_STATE/"receipt.json").write_text(json.dumps(receipt,sort_keys=True))
+    except Exception as exc:
+        # Never overwrite concurrent owner changes; leave evidence for reconciliation.
+        try:
+            if config.read_bytes()==new:
+                atomic(config,original,new)
+            if config.read_bytes()==original and metadata.read_bytes()==new_meta_bytes:
+                atomic(metadata,metaraw,new_meta_bytes)
+            if installed and config.read_bytes()==original and metadata.read_bytes()==metaraw and digest_folder(dest)==stagehash:
+                os.rename(dest,work/"rolled_back_inbox")
+            inbox_note("ROLLBACK",reason=type(exc).__name__,config_restored=config.read_bytes()==original,
+                metadata_restored=metadata.read_bytes()==metaraw)
+        except Exception as rollback_exc:
+            inbox_note("HOLD",reason="rollback_requires_review",detail=type(rollback_exc).__name__)
+        return
+    inbox_note("PRODUCTION_ENABLED",name="inbox",version="0.1.1+msw.1",registered=count,
+        readback="OK",other_settings_preserved=True,chat="counts_only",operator_cli=True)
+
 if __name__=="__main__":
     try: main()
     except Exception as exc: note("STOP",reason=type(exc).__name__)
+    try: activate_inbox()
+    except Exception as exc: inbox_note("STOP",reason=type(exc).__name__)
