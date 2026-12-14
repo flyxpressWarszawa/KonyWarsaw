@@ -41,8 +41,13 @@ class TestGatewayTriage(unittest.TestCase):
         self.assertFalse(r["actions_executed"])
 
     def test_wrong_category_requires_review(self):
-        with self.assertRaises(Fault) as ctx:self.make_runtime("welding").triage(self.prompt())
-        self.assertEqual((ctx.exception.code,ctx.exception.status),("triage_needs_review",422))
+        outcome=self.make_runtime("welding").triage(self.prompt())
+        self.assertEqual(outcome["category"],"plumbing")
+        self.assertEqual(outcome["classification_source"],"msw_rules_after_model_disagreement")
+        self.assertTrue(outcome["model_invoked"])
+        self.assertTrue(outcome["review_required"])
+        self.assertFalse(outcome["classification_verified"])
+        self.assertFalse(outcome["actions_executed"])
 
     def test_shared_rate_limit(self):
         rt=self.make_runtime("plumbing")
