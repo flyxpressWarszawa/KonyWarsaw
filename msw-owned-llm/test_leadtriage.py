@@ -31,4 +31,28 @@ class Tests(unittest.TestCase):
                 return {"content":"not JSON","tokens_predicted":2}
         with self.assertRaises(ValueError): t.generate(Failed(),PROMPT)
 
+    def test_polish_syfon_conflict(self):
+        class Wrong(FakeRuntime):
+            def backend(self,path,payload):
+                if path=="/tokenize":return {"tokens":[1,2,3]}
+                return {"content":'{"category":"welding"}',"tokens_predicted":8}
+        prompt=t.PREFIX+json.dumps({"description":"W hotelowej kuchni pod zlewem kapie woda z syfonu."},ensure_ascii=False)
+        with self.assertRaisesRegex(ValueError,"triage_conflict"):
+            t.generate(Wrong(),prompt)
+
+    def test_polish_syfon_valid_and_not_automatically_verified(self):
+        class Correct(FakeRuntime):
+            def backend(self,path,payload):
+                if path=="/tokenize":return {"tokens":[1,2,3]}
+                return {"content":'{"category":"plumbing"}',"tokens_predicted":8}
+        prompt=t.PREFIX+json.dumps({"description":"Pod zlewem cieknie syfon."},ensure_ascii=False)
+        result=t.generate(Correct(),prompt)
+        self.assertEqual(result["category"],"plumbing")
+        self.assertFalse(result["classification_verified"])
+        self.assertFalse(result["actions_executed"])
+
+    def test_mixed_category_no_fabricated_answer(self):
+        self.assertIsNone(t.strong_hint("Spaw na rurze przecieka; sprawdz uszczelnienie."))
+        self.assertEqual(t.strong_hint("Klucz nie działa w zamku."),"lock")
+
 if __name__ == "__main__": unittest.main()
