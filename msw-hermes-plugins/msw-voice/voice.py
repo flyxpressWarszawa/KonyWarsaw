@@ -40,10 +40,10 @@ def _request(path: str, data: bytes | None = None, token: str = "") -> dict:
             if len(raw) > 4096:
                 return {"ok": False, "code": "response_too_large"}
             result = json.loads(raw)
-    except (TimeoutError, urllib.error.URLError, OSError, ValueError):
-        return {"ok": False, "code": "service_unreachable"}
     except urllib.error.HTTPError as error:
         return {"ok": False, "code": "service_http_" + str(error.code)}
+    except (TimeoutError, urllib.error.URLError, OSError, ValueError):
+        return {"ok": False, "code": "service_unreachable"}
     if not isinstance(result, dict):
         return {"ok": False, "code": "invalid_service_response"}
     return result
