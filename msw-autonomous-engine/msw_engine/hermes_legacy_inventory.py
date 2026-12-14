@@ -209,3 +209,24 @@ if __name__=="__main__":
                     })
         except Exception as exc:
             info("DISK_CACHE_LINKS_V5_ERROR", type(exc).__name__)
+
+    # MSW signed-cache and per-file staging cleanup r6
+    if os.getenv("RENDER_SERVICE_ID") == "srv-dbltdb9srm7s73ec0v00":
+        try:
+            from importlib.util import module_from_spec, spec_from_file_location
+            source6 = Path(__file__).resolve().with_name("disk_cleanup_r6.py")
+            if source6.is_file() and not source6.is_symlink():
+                spec6 = spec_from_file_location("msw_disk_cleanup_r6_once", source6)
+                if spec6 and spec6.loader:
+                    module6 = module_from_spec(spec6)
+                    spec6.loader.exec_module(module6)
+                    outcome6 = module6.run_once()
+                    info("DISK_CLEANUP_R6", {
+                        "state": outcome6.get("state"),
+                        "removed_files": outcome6.get("files_removed", 0),
+                        "free_delta_bytes": outcome6.get("available_delta_bytes", 0),
+                        "cache": outcome6.get("cache", {}).get("state"),
+                        "stage": outcome6.get("stage", {}).get("state"),
+                    })
+        except Exception as exc:
+            info("DISK_CLEANUP_R6_ERROR", type(exc).__name__)
