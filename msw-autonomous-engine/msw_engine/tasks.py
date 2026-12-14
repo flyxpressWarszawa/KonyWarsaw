@@ -478,7 +478,7 @@ def hermes_business_guard(payload: dict, _data_dir: Path) -> dict:
     for key, value in facts.items():
         if key in identifiers and (not isinstance(value, str) or
                                    not 1 <= len(value) <= 200 or
-                                   any(sym in value for sym in '@\\n\\r')):
+                                   any(sym in value for sym in ('@', chr(10), chr(13)))):
             raise TaskError("hermes_policy_identifier_invalid")
         elif key in enums and (not isinstance(value, str) or
                                not 1 <= len(value) <= 40):
