@@ -82,7 +82,7 @@ def main() -> int:
             from .hermes_policy_probe import run as run_hermes_policy_probe
             policy_receipt = optional_startup("hermes_policy_probe", run_hermes_policy_probe)
             if policy_receipt is not None:
-                startup_event("hermes_policy_probe_readback", **policy_receipt)
+                startup_event("hermes_policy_probe_readback", probe=policy_receipt)
 
         # Bounded maintenance of disposable local caches only. The worker's
         # primary job queue is never blocked by filesystem inventory.
