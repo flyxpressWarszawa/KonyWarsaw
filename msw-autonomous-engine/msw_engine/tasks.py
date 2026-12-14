@@ -435,11 +435,75 @@ def supreme_observe(payload: dict, data_dir: Path) -> dict:
             "v5_native_ack": False, "v5_signed_pairing": False}
 
 
+def hermes_business_guard(payload: dict, _data_dir: Path) -> dict:
+    """Offline preflight only. No e-mail, CRM mutation, booking or payment."""
+    from .hermes_business_policy import review
+    if not isinstance(payload, dict) or set(payload) != {'action', 'facts'}:
+        raise TaskError("hermes_policy_payload_invalid")
+    facts = payload['facts']
+    if not isinstance(facts, dict) or len(facts) > 85:
+        raise TaskError("hermes_policy_facts_invalid")
+    # Exact schema. Prevent accidental transfer of raw contacts or customer text
+    # to the general-purpose WordPress job queue and result logs.
+    identifiers = {'source_event_id', 'crm_revision', 'case_id', 'contact_id',
+                   'outbox_id', 'thread_id', 'quote_id', 'job_code', 'transaction_id'}
+    enums = {'currency', 'provider_status', 'payment_route', 'terms_mode'}
+    amounts = {'price_grosze', 'parts_grosze', 'fixed_msw_fee_grosze',
+               'worker_share_pct', 'seconds_since_last_invite',
+               'invites_this_hour'}
+    flags = {
+        'stopped', 'suppressed', 'uncertain_delivery', 'duplicate_found',
+        'snapshot_fresh', 'mailbox_verified', 'recipient_verified',
+        'service_verified', 'locality_verified', 'individual_consent_verified',
+        'crm_invitation_eligible', 'outreach_window_allowed',
+        'crm_transport_gate_allowed', 'no_previous_invitation',
+        'thread_verified', 'latest_message_verified', 'reply_pending',
+        'no_prior_reply', 'specific_thread_permission', 'lead_verified',
+        'contractor_qualified', 'contractor_can_receive_job',
+        'no_active_competing_offer', 'crm_job_outbox_claimed',
+        'quote_version_verified', 'contractor_quote_accepted',
+        'customer_quote_accepted', 'terms_match_exactly',
+        'payment_method_agreed', 'no_open_job_for_contractor',
+        'no_outstanding_balance', 'crm_assignment_gate_allowed',
+        'job_verified', 'worker_completion_confirmed',
+        'customer_acceptance_confirmed', 'no_dispute',
+        'crm_completion_gate_allowed', 'payment_reference_matches',
+        'payment_amount_matches', 'payment_currency_matches',
+        'transaction_final', 'transaction_unique',
+        'crm_payment_gate_allowed', 'financial_terms_signed',
+        'crm_settlement_gate_allowed', 'payment_confirmed_by_provider',
+        'cash_method_signed_by_both', 'contractor_cash_receipt_verified',
+        'owner_approved',
+    }
+    for key, value in facts.items():
+        if key in identifiers and (not isinstance(value, str) or
+                                   not 1 <= len(value) <= 200 or
+                                   any(sym in value for sym in ('@', chr(10), chr(13)))):
+            raise TaskError("hermes_policy_identifier_invalid")
+        elif key in enums and (not isinstance(value, str) or
+                               not 1 <= len(value) <= 40):
+            raise TaskError("hermes_policy_enum_invalid")
+        elif key in amounts and value is not None and type(value) is not int:
+            raise TaskError("hermes_policy_money_invalid")
+        elif key in flags and type(value) is not bool:
+            raise TaskError("hermes_policy_flag_invalid")
+        elif key not in identifiers | enums | amounts | flags:
+            raise TaskError("hermes_policy_private_field_refused")
+    if not isinstance(payload['action'], str) or len(payload['action']) > 45:
+        raise TaskError("hermes_policy_action_invalid")
+    return review(payload['action'], facts).as_dict()
+
+
 def handlers() -> dict:
     result = dict(BASE_HANDLERS)
+    if os.environ.get('MSW_HERMES_POLICY_ENABLED') == '1':
+        result['hermes.policy.review'] = hermes_business_guard
     result["runtime.catalog"] = runtime_catalog
     if os.environ.get('MSW_RUNTIME_MODE') == 'render-free':
-        return {kind: result[kind] for kind in ('seo.analyze', 'research.rank')}
+        kinds = ('seo.analyze', 'research.rank')
+        if os.environ.get('MSW_HERMES_POLICY_ENABLED') == '1':
+            kinds += ('hermes.policy.review',)
+        return {kind: result[kind] for kind in kinds}
     from .runtime_pack import module_root
     if module_root("supreme-server") is not None:
         result["supreme.observe"] = supreme_observe

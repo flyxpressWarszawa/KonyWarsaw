@@ -1,0 +1,77 @@
+name: MSW Hermes operator acceptance
+on:
+  push:
+    branches:
+      - msw/hermes-operations-policy-20261214
+    paths:
+      - 'msw-autonomous-engine/msw_engine/hermes_business_policy.py'
+      - 'msw-autonomous-engine/msw_engine/tasks.py'
+      - 'msw-autonomous-engine/tests/test_hermes_business_policy.py'
+      - '.github/workflows/msw-hermes-operator-acceptance.yml'
+  pull_request:
+    paths:
+      - 'msw-autonomous-engine/msw_engine/hermes_business_policy.py'
+      - 'msw-autonomous-engine/msw_engine/tasks.py'
+      - 'msw-autonomous-engine/tests/test_hermes_business_policy.py'
+      - '.github/workflows/msw-hermes-operator-acceptance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: msw-hermes-operator-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Fetch exact commit (no stored credentials)
+        env:
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          git init .
+          git remote add origin https://github.com/flyxpressWarszawa/KonyWarsaw.git
+          git fetch --depth=1 origin "$COMMIT_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$COMMIT_SHA"
+      - name: Python contract tests without credentials or network calls
+        working-directory: msw-autonomous-engine
+        env:
+          MSW_RUNTIME_MODE: render-free
+          PYTHONDONTWRITEBYTECODE: '1'
+          PYTHONPATH: .
+        run: |
+          python3 --version
+          python3 -m py_compile msw_engine/hermes_business_policy.py msw_engine/tasks.py
+          python3 -m unittest discover -s tests -p test_hermes_business_policy.py -v
+      - name: Verify the handler is opt-in and side-effect-free
+        working-directory: msw-autonomous-engine
+        env:
+          MSW_RUNTIME_MODE: render-free
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from msw_engine.tasks import handlers, hermes_business_guard, TaskError
+          os.environ.pop('MSW_HERMES_POLICY_ENABLED', None)
+          assert 'hermes.policy.review' not in handlers()
+          os.environ['MSW_HERMES_POLICY_ENABLED'] = '1'
+          assert 'hermes.policy.review' in handlers()
+          sample={'action':'first_email','facts':{
+            'source_event_id':'synthetic-case-1',
+            'crm_revision':'synthetic-rev-1',
+            'snapshot_fresh':True,
+            'outbox_id':'synthetic-outbox-1',
+            'individual_consent_verified':False}}
+          answer=hermes_business_guard(sample,Path('.'))
+          assert answer['permitted'] is False
+          assert answer['external_action_performed'] is False
+          try:
+            hermes_business_guard({'action':'reply_email','facts':{'email':'private@example.com'}},Path('.'))
+          except TaskError:
+            pass
+          else:
+            raise AssertionError('privacy gate did not reject email')
+          print('SAFE: opt-in disabled by default; privacy and consent guards working')
+          PY
