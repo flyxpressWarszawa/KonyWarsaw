@@ -14,8 +14,8 @@ const skills = [
 test('Polish diacritics and token normalisation are stable', () => {
   assert.equal(normalise('Żółć: Łaźnia, Wycena!'), 'zolc laznia wycena');
 });
-test('generic quote review does not incorrectly choose car domain', () => {
-  const r=routeSkill('Klient przysłał kosztorys, sprawdź zakres naprawy', skills);
+test('generic quote preparation does not incorrectly choose car domain', () => {
+  const r=routeSkill('Opracuj kosztorys i zakres naprawy dla klienta', skills);
   assert.equal(r.domain,'estimate');
   assert.equal(r.matched,true);
   assert.equal(r.matches[0].id,'proposal-and-quote-drafter');
@@ -84,12 +84,12 @@ test('same name with distinct provenance is retained for comparison, then collap
 test('repository automotive context is not silently selected for a generic estimate', () => {
   const generic={name:'quote-drafter',title:'Opracowanie kosztorysu'};
   const auto={name:'repair-estimate-reviewer',title:'Kontrola kosztorysu naprawy i zakresu zgody klienta',repo:'example/automotive-skills'};
-  const r=routeSkill('klient przysłał kosztorys, sprawdź zakres naprawy',[generic,auto]);
+  const r=routeSkill('opracuj kosztorys i zakres naprawy dla klienta',[generic,auto]);
   assert.equal(r.matches[0].id,'quote-drafter');
   assert.equal(r.matches.some(x=>x.id===auto.name),false);
 });
-test('estimate review does not choose an email drafting skill without email intent', () => {
-  const r=routeSkill('klient przysłał kosztorys, sprawdź zakres naprawy',[
+test('estimate preparation does not choose an email drafting skill without email intent', () => {
+  const r=routeSkill('opracuj kosztorys i zakres naprawy dla klienta',[
     {name:'quote-email',title:'Projekt wiadomości z wyceną dla klienta'},
     {name:'proposal-and-quote-drafter',title:'Opracowanie oferty i kosztorysu z notatek'}]);
   assert.equal(r.matches[0].id,'proposal-and-quote-drafter');
@@ -101,9 +101,9 @@ test('form repair prioritises validation and error handling over conversion', ()
   assert.equal(r.matches[0].id,'form-handling');
 });
 
-test('scope review outranks generic buyer discovery in name/title-only rows', () => {
+test('scope preparation outranks generic buyer discovery in name/title-only rows', () => {
   // Synthetic metadata-only regression: no private catalogue contents or customer data.
-  const r = routeSkill('klient przysłał kosztorys, sprawdź zakres naprawy', [
+  const r = routeSkill('opracuj kosztorys i zakres naprawy dla klienta', [
     {name:'buyer-discovery-canvas',title:'Rozpoznanie celu klienta przed wyceną'},
     {name:'proposal-and-quote-drafter',title:'Opracowanie oferty i kosztorysu'},
     {name:'repair-estimate-reviewer',title:'Kontrola kosztorysu naprawy i zakresu zgody klienta',repo:'example/automotive-skills'},
@@ -125,7 +125,7 @@ test('technical domain guards reject misleading metadata-only overlap', () => {
     {name:'body-paint-assistant',title:'Repair automotive body paint',repo:'example/automotive-skills'}
   ];
   assert.equal(routeSkill('napraw formularz ze zdjęciami i przekazaniem do bazy',unrelated).status,'NO_MATCH');
-  assert.equal(routeSkill('klient przysłał kosztorys, sprawdź zakres naprawy',unrelated).status,'NO_MATCH');
+  assert.equal(routeSkill('opracuj kosztorys i zakres naprawy dla klienta',unrelated).status,'NO_MATCH');
   assert.equal(routeSkill('Google Search Console mapa witryny',unrelated).status,'NO_MATCH');
 });
 
@@ -163,5 +163,34 @@ test('gate alone does not grant a welding fallback or select a welding procedure
 test('a real specialist candidate suppresses the fallback hint', () => {
   const r = routeSkill('mobilny spawacz wycena naprawy bramy',skills);
   assert.equal(r.matches[0].id,'welding-quote');
+  assert.equal(r.fallbackHint,undefined);
+});
+
+
+test('a submitted quote review never substitutes a draft-only procedure', () => {
+  const r = routeSkill('klient przysłał kosztorys, sprawdź zakres naprawy',[
+    {name:'quote-drafter',title:'Opracowanie oferty i kosztorysu'},
+    {name:'buyer-discovery',title:'Rozpoznanie celu klienta przed wyceną'},
+    {name:'repair-estimate-reviewer',title:'Kontrola kosztorysu naprawy samochodu',repo:'example/automotive-skills'}
+  ]);
+  assert.equal(r.domain,'estimate');
+  assert.equal(r.status,'NO_MATCH');
+  assert.equal(r.matched,false);
+  assert.deepEqual(r.fallbackHint,{kind:'LOCAL_ESTIMATE_REVIEW_GUIDANCE',exactMatch:false,reviewRequired:true,actionsExecuted:false});
+});
+
+test('a submitted quote review selects an actual domain-appropriate reviewer', () => {
+  const r = routeSkill('otrzymałem kosztorys, zweryfikuj zakres naprawy',[
+    {name:'quote-drafter',title:'Opracowanie oferty i kosztorysu'},
+    {name:'technical-estimate-reviewer',title:'Weryfikacja kosztorysu i zakresu naprawy'}
+  ]);
+  assert.equal(r.matches[0].id,'technical-estimate-reviewer');
+  assert.equal(r.fallbackHint,undefined);
+  assert.equal(r.matches[0].actionsExecuted,false);
+});
+
+test('creating a quote still allows a drafting candidate', () => {
+  const r=routeSkill('opracuj kosztorys i zakres naprawy',[{name:'quote-drafter',title:'Opracowanie oferty i kosztorysu'}]);
+  assert.equal(r.matches[0].id,'quote-drafter');
   assert.equal(r.fallbackHint,undefined);
 });
