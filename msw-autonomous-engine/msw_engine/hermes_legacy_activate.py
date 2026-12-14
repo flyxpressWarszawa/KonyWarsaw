@@ -1763,3 +1763,179 @@ def activate_observability_batch():
 if __name__=="__main__":
     try:activate_observability_batch()
     except Exception as exc:obs_note("STOP",reason=type(exc).__name__)
+
+
+# Toolaria: deliberately limited manual preview using pinned pure upstream excerpt module.
+TLA_STATE=BASE/"msw-atlas-toolar-20261214-r1"
+TLA_REV="f6cde55155dfd00833184f7e752bcb053e6d10d2"
+TLA_PINS={"plugin.yaml":"a90b425619cd58aeaee94f2b8f96590d796a21dc","__init__.py":"51b1785407a9aa8b09565765a9708a941d2f0d26","excerpt.py":"9d8240b5d7c006fec32a52a1a2446aaa9801aca3","LICENSE":"734264a49f83ac485e1e6c2327cedc0bd585632e"}
+TLA_CODE=r'''"""MSW manual preview adapter for Toolaria (MIT, Sahil Saghir, 2026).
+Only the pinned pure excerpt module is used. No hooks, blob store or passref.
+"""
+import json
+from .excerpt import detect_type, build_excerpt_meta
+
+NAME = 'msw_toolaria_preview'
+SCHEMA = {'name': NAME, 'description': 'Build a bounded preview of supplied synthetic or already sanitized text using Toolaria. The preview is never the complete result and nothing is stored or forwarded.', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'maxLength': 32000}, 'max_chars': {'type': 'integer', 'minimum': 400, 'maximum': 4000}}, 'required': ['text', 'max_chars'], 'additionalProperties': False}}
+
+
+def preview(args, **_):
+    if type(args) is not dict or set(args) != {'text', 'max_chars'} or type(args['text']) is not str or type(args['max_chars']) is not int:
+        return json.dumps({'ok': False, 'error': 'invalid_input'})
+    raw, cap = args['text'], args['max_chars']
+    if not 400 <= cap <= 4000 or len(raw) > 32000 or len(raw.encode('utf-8', 'surrogatepass')) > 64000:
+        return json.dumps({'ok': False, 'error': 'bounds'})
+    if any(ord(c) < 32 and c not in '\n\r\t' for c in raw):
+        return json.dumps({'ok': False, 'error': 'control_characters'})
+    try:
+        kind, _ = detect_type(raw)
+        text, meta = build_excerpt_meta(raw, kind, {'excerpt_max_chars': cap, 'head_lines': 12, 'tail_lines': 6, 'json_head_items': 3, 'json_tail_items': 2, 'error_line_patterns': ['error', 'warning', 'failed', 'exception', 'traceback', 'błąd']})
+        if not isinstance(text, str) or len(text) > cap or kind not in ('json', 'text', 'html', 'code'):
+            return json.dumps({'ok': False, 'error': 'invalid_preview'})
+        return json.dumps({'ok': True, 'preview': text, 'kind': kind, 'original_chars': len(raw), 'preview_chars': len(text), 'cap': cap, 'cap_truncated': bool(meta.get('truncated')), 'preview_only': True, 'complete_result': False, 'stored': False, 'forwarded': False}, ensure_ascii=True)
+    except (ValueError, TypeError, RecursionError, UnicodeError, IndexError, KeyError):
+        return json.dumps({'ok': False, 'error': 'preview_failed'})
+
+
+def register(ctx):
+    ctx.register_tool(name=NAME, toolset='msw_toolaria', schema=SCHEMA, handler=preview)
+'''
+TLA_CODE_SHA="5e34367d09d2452e96aad13661f53cb73e774d4fc6531f1f88db61451154de90"
+TLA_FIXTURE=r'''import json, sys, os, importlib.util, re, functools
+from pathlib import Path
+src = Path(sys.argv[1]).resolve()
+
+def deny(event,args):
+    if event.startswith(('socket.','subprocess.','sqlite3.')) or event in ('os.system','os.fork','os.posix_spawn','os.exec','os.rename','os.remove','os.mkdir'):
+        raise PermissionError('offline_fixture')
+    if event == 'open':
+        if len(args)>2 and isinstance(args[2],int) and args[2]&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND):
+            raise PermissionError('write_fixture')
+        if isinstance(args[0],str) and args[0].startswith('/var/data/msw-hermes/home/'):
+            raise PermissionError('production_home')
+sys.addaudithook(deny)
+spec=importlib.util.spec_from_file_location('msw_toolaria_fixture',src/'__init__.py',submodule_search_locations=[str(src)])
+m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=m;spec.loader.exec_module(m)
+class C:
+    def register_tool(self,**kwargs): self.tool=kwargs
+c=C();m.register(c)
+assert c.tool['name']=='msw_toolaria_preview'
+f=c.tool['handler']
+def call(s, cap=1000): return json.loads(f({'text':s,'max_chars':cap}))
+r=call('start\n'+'routine status line\n'*80+'ERROR: synthetic issue\n'+'other\n'*60+'tail marker\n',1000)
+assert r['ok'] and r['preview_only'] and not r['complete_result'] and not r['stored'] and not r['forwarded']
+assert r['kind']=='text' and 'start' in r['preview'] and 'ERROR: synthetic issue' in r['preview'] and 'tail marker' in r['preview']
+assert r['preview_chars']==len(r['preview']) and r['preview_chars']<=1000
+s=json.dumps([{'id':i,'state':'ok'} for i in range(100)])
+r=call(s,800); assert r['ok'] and r['kind']=='json' and r['preview_chars']<=800
+r=call('import math\n'+'print(1)\n'*100,400); assert r['ok'] and r['kind']=='code' and r['preview_chars']<=400
+r=call('<html><body>sample</body></html>',400); assert r['ok'] and r['kind']=='html'
+assert not call('x',399)['ok'] and not call('x',4001)['ok']
+assert not call('x',True)['ok'] and not call('x'*32001)['ok']
+assert not call('😀'*16001)['ok'] and not call('x\x00y')['ok']
+assert not json.loads(f({'text':'test','max_chars':400,'path':'/var/data'}))['ok']
+r=call('',400); assert r['ok'] and not r['complete_result']
+print('MSWTOOLARIA_FIXTURE_OK 12/12')
+'''
+TLA_FIXTURE_SHA="52b5393f2eae11e336e47e9342963ebb177f07d35b733cba7d73884637237c7c"
+
+def tla_note(event,**details):
+    print("MSWTOOLARIA",event,json.dumps(details,sort_keys=True,separators=(",",":"))[:900],flush=True)
+
+def activate_toolaria():
+    if os.getenv("RENDER_SERVICE_ID")!=SERVICE:return
+    os.umask(0o077)
+    if not pdir(HOME) or not pdir(BASE) or not VENV.is_file():return tla_note("HOLD",reason="paths")
+    TLA_STATE.mkdir(mode=0o700,exist_ok=True)
+    if not pdir(TLA_STATE) or TLA_STATE.stat().st_uid!=os.geteuid() or TLA_STATE.stat().st_mode&0o077:return tla_note("HOLD",reason="state_path")
+    with os.fdopen(os.open(TLA_STATE/"lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600),"w") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if (TLA_STATE/"receipt.json").exists():return tla_note("DONE",reason="existing_receipt")
+        _activate_toolaria_locked()
+
+def _activate_toolaria_locked():
+    import copy
+    from hermes_yaml import safe_load,roundtrip_yaml
+    from tools.plugin_guard import scan_plugin,PLUGIN_SCANNER_VERSION
+    from pm.plugins_state import read_home_selection
+    name="toolaria";tool="msw_toolaria_preview"
+    plugins=HOME/"plugins";config=HOME/"config.yaml";metadata=plugins/".install-metadata.json";dest=plugins/name
+    if not pdir(plugins) or config.resolve()!=config or metadata.resolve()!=metadata:return tla_note("HOLD",reason="profile_paths")
+    original=safe_bytes(config);metaraw=safe_bytes(metadata)
+    initial=safe_load(original);plugs=initial["plugins"];meta=json.loads(metaraw.decode("utf-8-sig"))
+    if re.search(rb"(?im)^\s*scan_on_install:\s*(false|no|off|0)\b",original):return tla_note("HOLD",reason="scanner_disabled")
+    enabled=list(plugs.get("enabled") or []);entries=plugs.get("entries") or {}
+    if name in enabled or name in entries or name in meta or name in (plugs.get("disabled") or []) or name in (plugs.get("disabled_by_update") or []) or os.path.lexists(dest):return tla_note("HOLD",reason="existing_or_owner_setting")
+    for other in plugins.iterdir():
+        if not pdir(other):continue
+        for mp in (other/"plugin.yaml",other/"plugin.json"):
+            if not mp.is_file():continue
+            manifest=safe_load(safe_bytes(mp))
+            if isinstance(manifest,dict) and (manifest.get("name")==name or tool in (manifest.get("provides_tools") or [])):return tla_note("HOLD",reason="manifest_collision")
+    src=ATLAS/"profiles"/"atlas"/"plugins"/name
+    if not pdir(src):return tla_note("HOLD",reason="source_missing")
+    receipts=[json.loads(line) for line in safe_bytes(ATLAS/"receipts.jsonl").decode().splitlines() if line.strip()]
+    if not any(x.get("plugin")==name and x.get("status")=="VERIFIED" and x.get("revision")==TLA_REV for x in receipts):return tla_note("HOLD",reason="receipt_mismatch")
+    rec=json.loads(safe_bytes(src.parent/".install-metadata.json").decode("utf-8-sig")).get(name,{})
+    if rec.get("revision")!=TLA_REV or rec.get("pinned") is not True or rec.get("allow_removed"):return tla_note("HOLD",reason="source_pin_mismatch")
+    inputs={}
+    for filename,pin in TLA_PINS.items():
+        p=src/filename
+        if p.resolve()!=p:return tla_note("HOLD",reason="source_path",file=filename)
+        data=safe_bytes(p)
+        if inbox_blob(data)!=pin:return tla_note("HOLD",reason="blob_mismatch",file=filename)
+        inputs[filename]=data
+    upstream_verdict=scan_plugin(src).verdict
+    if upstream_verdict!="safe":return tla_note("HOLD",reason="upstream_scanner_"+upstream_verdict)
+    if hashlib.sha256(TLA_CODE.encode()).hexdigest()!=TLA_CODE_SHA or hashlib.sha256(TLA_FIXTURE.encode()).hexdigest()!=TLA_FIXTURE_SHA:return tla_note("HOLD",reason="local_or_fixture_pin")
+    upstream=safe_load(inputs["plugin.yaml"])
+    if upstream.get("name")!=name or str(upstream.get("version"))!="3.1.2" or upstream.get("requires_hermes")!=">=0.21":return tla_note("HOLD",reason="manifest")
+    manifest={"name":name,"label":"MSW Toolaria – manual preview only","version":"3.1.2+msw.1","description":"Manual bounded preview of synthetic or sanitized text only; no hooks, middleware, blob store, pass-by-reference or network.","author":upstream.get("author"),"license":"MIT","kind":"standalone","manifest_version":1,"requires_hermes":upstream.get("requires_hermes"),"provides_tools":[tool],"provides_hooks":[],"capabilities":[]}
+    work=Path(tempfile.mkdtemp(prefix="batch-",dir=TLA_STATE));stage=work/name;stage.mkdir(mode=0o700)
+    (stage/"plugin.yaml").write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+"\n")
+    (stage/"__init__.py").write_text(TLA_CODE)
+    for filename in ("LICENSE","excerpt.py"):(stage/filename).write_bytes(inputs[filename])
+    (stage/"MSW_MODIFICATIONS.md").write_text("Limited manual adaptation of MIT-licensed Toolaria 3.1.2. The pinned original excerpt.py is preserved; replaced root entry and manifest. Removed automatic hooks, middleware, storage, forwarding and external integrations. Copyright Sahil Saghir retained. Upstream revision: "+TLA_REV+"\n")
+    for p in stage.glob("*.py"):compile(p.read_bytes(),p.name,"exec")
+    verdict=scan_plugin(stage)
+    if verdict.verdict!="safe":return tla_note("HOLD",reason="local_scanner_"+verdict.verdict)
+    stagehash=digest_folder(stage);localrec=dict(rec)
+    localrec.update(msw_local_variant="toolaria-manual-preview-v1",msw_upstream_revision=TLA_REV,msw_tree_sha256=stagehash)
+    loaded,why,count=test(name,stage,localrec)
+    if not loaded or count!=1:return tla_note("HOLD",reason="isolated_registration",registered=count,detail=str(why)[:120])
+    env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(work),HERMES_HOME=str(work),PYTHONDONTWRITEBYTECODE="1",HERMES_ENABLE_PROJECT_PLUGINS="0",NO_COLOR="1",LANG="C.UTF-8")
+    probe=subprocess.run([str(VENV),"-I","-B","-u","-c",TLA_FIXTURE,str(stage)],cwd=work,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=27)
+    if probe.returncode!=0 or b"MSWTOOLARIA_FIXTURE_OK 12/12" not in probe.stdout:return tla_note("HOLD",reason="offline_fixture",returncode=probe.returncode)
+    if digest_folder(stage)!=stagehash or config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):return tla_note("HOLD",reason="concurrent_change")
+    target=roundtrip_yaml().load(original.decode("utf-8-sig"));expected=copy.deepcopy(initial)
+    for obj in (target,expected):
+        obj["plugins"]["enabled"]=enabled+[name]
+        if obj["plugins"].get("entries") is None:obj["plugins"]["entries"]={}
+        obj["plugins"]["entries"][name]={"granted_capabilities":[],"allow_tool_override":False}
+    buf=io.StringIO();roundtrip_yaml().dump(target,buf);new=buf.getvalue().encode()
+    if safe_load(new)!=expected:return tla_note("HOLD",reason="config_roundtrip")
+    new_meta=dict(meta);new_meta[name]=localrec;new_meta_bytes=json.dumps(new_meta,ensure_ascii=False,sort_keys=True).encode()
+    (work/"config.before").write_bytes(original);(work/"metadata.before").write_bytes(metaraw)
+    tla_note("TEST_PASS",source_files=len(inputs),registered=count,fixture="manual_preview_12_of_12",scanner=PLUGIN_SCANNER_VERSION)
+    installed=False
+    try:
+        if config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):raise ValueError("concurrent_change")
+        os.rename(stage,dest);installed=True
+        atomic(metadata,new_meta_bytes,metaraw);atomic(config,new,original)
+        selection=read_home_selection(HOME).get("plugins",{})
+        if name not in (selection.get("enabled") or []) or safe_load(config.read_bytes())!=expected or json.loads(metadata.read_text())!=new_meta or digest_folder(dest)!=stagehash:raise ValueError("readback")
+        receipt={"name":name,"version":"3.1.2+msw.1","state":"configured_enabled","upstream_revision":TLA_REV,"tree_sha256":stagehash,"registered":count,"fixture":"manual_preview_12_of_12","readback":"OK"}
+        with (TLA_STATE/"receipt.json").open("x") as f:json.dump(receipt,f,sort_keys=True)
+    except Exception as exc:
+        try:
+            if config.read_bytes()==new:atomic(config,original,new)
+            if config.read_bytes()==original and metadata.read_bytes()==new_meta_bytes:atomic(metadata,metaraw,new_meta_bytes)
+            if installed and config.read_bytes()==original and metadata.read_bytes()==metaraw and digest_folder(dest)==stagehash:os.rename(dest,work/"rolled_back_toolaria")
+            tla_note("ROLLBACK",reason=type(exc).__name__,config_restored=config.read_bytes()==original,metadata_restored=metadata.read_bytes()==metaraw)
+        except Exception as e:tla_note("HOLD",reason="rollback_requires_review",detail=type(e).__name__)
+        return
+    tla_note("PRODUCTION_ENABLED",name=name,version="3.1.2+msw.1",registered=count,readback="OK",mode="manual_preview_only",other_settings_preserved=True)
+
+if __name__=="__main__":
+    try:activate_toolaria()
+    except Exception as exc:tla_note("STOP",reason=type(exc).__name__)
