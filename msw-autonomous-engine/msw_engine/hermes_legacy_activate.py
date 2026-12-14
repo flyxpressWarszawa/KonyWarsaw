@@ -3205,7 +3205,7 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
 if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
     try:
         _upgrade=Path(__file__).with_name("msw_hermes_0234_upgrade_stage.py")
-        if _upgrade.is_file() and not _upgrade.is_symlink() and inbox_blob(safe_bytes(_upgrade,limit=35000))=="e2d3804cd0c0e3742aa5e805eccc4c035f75da7a":
+        if _upgrade.is_file() and not _upgrade.is_symlink() and inbox_blob(safe_bytes(_upgrade,limit=35000))=="88ac6b67cf49413851eddb811c7071edd7ebbd6b":
             _upgrade_env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(BASE),LANG="C.UTF-8",PYTHONNOUSERSITE="1",PYTHONDONTWRITEBYTECODE="1",HERMES_ENABLE_PROJECT_PLUGINS="0",RENDER_SERVICE_ID=SERVICE)
             _upgrade_run=subprocess.run([sys.executable,"-I","-B","-u",str(_upgrade)],env=_upgrade_env,stdin=subprocess.DEVNULL,timeout=700,check=False)
             print("MSWHERMES0234_DRIVER",json.dumps({"exit":_upgrade_run.returncode}),flush=True)
