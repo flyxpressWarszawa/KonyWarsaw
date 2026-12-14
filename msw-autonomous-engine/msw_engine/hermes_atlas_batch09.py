@@ -28,7 +28,18 @@ RUN_ID = "msw-atlas-five-20261214-r1"
 def main():
     if os.environ.get("RENDER_SERVICE_ID") != SERVICE:
         return
-    import hermes_legacy_activate as legacy
+    # python -I removes project paths from sys.path: load the exact sibling module.
+    from importlib.util import module_from_spec,spec_from_file_location
+    helper=Path(__file__).resolve().with_name("hermes_legacy_activate.py")
+    if not helper.is_file() or helper.is_symlink():
+        print("MSWATLAS5 HOLD "+json.dumps({"reason":"helper_missing"}),flush=True)
+        return
+    spec=spec_from_file_location("msw_atlas5_legacy_helpers",helper)
+    if spec is None or spec.loader is None:
+        print("MSWATLAS5 HOLD "+json.dumps({"reason":"helper_loader"}),flush=True)
+        return
+    legacy=module_from_spec(spec)
+    spec.loader.exec_module(legacy)
     state = legacy.BASE / RUN_ID
     legacy.STATE = state
     legacy.LOW_RISK = frozenset(CANDIDATES)
