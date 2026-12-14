@@ -388,6 +388,12 @@ def runtime_catalog(payload: dict, data_dir: Path) -> dict:
     if "suite_snapshot" in payload:
         from .suite import analyze
         result["suite"] = analyze(payload["suite_snapshot"])
+    if "ops_snapshot" in payload:
+        from .hermes_operations_triage import analyze as triage
+        try:
+            result["hermes_operations"] = triage(payload["ops_snapshot"])
+        except ValueError as exc:
+            raise TaskError("hermes_operations_snapshot_invalid") from exc
     from .federation import configured, gateway
     result["federation"] = {"configured": configured(), "provider": os.environ.get("MSW_LLM_PROVIDER", "ollama"),
                             "model": os.environ.get("MSW_LLM_MODEL", ""), "provider_credentials_retained_in_wordpress": True}
