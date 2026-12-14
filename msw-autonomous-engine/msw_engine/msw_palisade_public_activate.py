@@ -8,14 +8,15 @@ BASE=Path("/var/data/msw-hermes")
 HOME=BASE/"home"
 ATLAS=BASE/"atlas-20261214-a2"
 VENV=BASE/"envs/v0.23.0-2bd378ed1b8d/bin/python"
-STATE=BASE/"msw-atlas-palisade-public-20261214-r2"
-PREVIOUS_STATE=BASE/"msw-atlas-palisade-public-20261214-r1"
+STATE=BASE/"msw-atlas-palisade-public-20261214-r3"
+PREVIOUS_STATES=(BASE/"msw-atlas-palisade-public-20261214-r1",BASE/"msw-atlas-palisade-public-20261214-r2")
 SERVICE="srv-dbltdb9srm7s73ec0v00"
 REV="6a9a9e78dd1458d6b8b9cd341b62d36a7403bdb5"
 URL="https://api.palisade.email/mcp/public"
 NAME="palisade-public"
 PROBE=r'''import asyncio, json, inspect
 from tools import mcp_tool as core
+from tools.mcp_tool_common import mcp_field
 phase="sdk"
 responses=[]
 async def record_response(response):
@@ -63,16 +64,16 @@ async def run():
                 phase="list_tools"
                 page=await session.list_tools()
                 tools={t.name:t for t in page.tools}
-                if getattr(page,"nextCursor",None) or set(tools)!={"audit_domain","validate_spf_include"}:
+                if mcp_field(page,"next_cursor","nextCursor") or set(tools)!={"audit_domain","validate_spf_include"}:
                     return {"ok":False,"reason":"unexpected_tool_inventory","count":len(tools)}
-                schema=tools["audit_domain"].inputSchema
+                schema=mcp_field(tools["audit_domain"],"input_schema","inputSchema")
                 if not isinstance(schema,dict) or "domain" not in schema.get("properties",{}) or not set(schema.get("required",[])) <= {"domain"}:
                     return {"ok":False,"reason":"unexpected_audit_schema"}
                 phase="public_audit"
                 result=await session.call_tool("audit_domain",arguments={"domain":"example.com"})
-                if getattr(result,"isError",False):
+                if mcp_field(result,"is_error","isError",True) is not False:
                     return {"ok":False,"reason":"audit_tool_error"}
-                content=getattr(result,"structuredContent",None)
+                content=mcp_field(result,"structured_content","structuredContent")
                 chunks=[getattr(x,"text","") for x in getattr(result,"content",[]) if getattr(x,"type","")=="text"]
                 if not content and not any(chunks):
                     return {"ok":False,"reason":"empty_audit"}
@@ -136,7 +137,7 @@ def main():
         if (STATE/"receipt.json").exists():
             if servers.get(NAME)==wanted:return note("DONE",reason="verified_receipt")
             return note("HOLD",reason="config_drift")
-        if (PREVIOUS_STATE/"receipt.json").exists():return note("HOLD",reason="previous_success_receipt_requires_review")
+        if any((state/"receipt.json").exists() for state in PREVIOUS_STATES):return note("HOLD",reason="previous_success_receipt_requires_review")
         if NAME in servers or "palisade" in servers:return note("HOLD",reason="existing_operator_configuration")
         plugins=original.get("plugins") or {}
         if not {"msw-control","msw-server-agents"}.issubset(set(plugins.get("enabled") or [])):return note("HOLD",reason="core_controls")
