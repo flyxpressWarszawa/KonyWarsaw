@@ -7,7 +7,7 @@ from pathlib import Path
 BASE=Path("/var/data/msw-hermes")
 HOME=BASE/"home"
 ATLAS=BASE/"atlas-20261214-a2"
-STATE=BASE/"msw-legacy-activation-20261214-r3"
+STATE=BASE/"msw-legacy-activation-20261214-r4"
 VENV=BASE/"envs/v0.23.0-2bd378ed1b8d/bin/python"
 SERVICE="srv-dbltdb9srm7s73ec0v00"
 
@@ -80,7 +80,7 @@ def blocked(event,args):
         readonly=mode in (None,'r','rb') and not flags&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND)
         if readonly and len(rel)>=3 and rel[0]=='tools' and rel[1] in ('python','python-3.14.9') and '..' not in rel and not set(rel)&{'.ssh','.aws','vault','secrets'} and Path(args[0]).suffix not in ('.key','.pem','.db','.sqlite','.env'):
             return
-        raise PermissionError('production_profile_'+'_'.join(rel[:3])[:78])
+        raise PermissionError('blocked_'+(rel[0] if rel else 'none')+'_'+(rel[1] if len(rel)>1 else 'none')+'_'+('RO' if readonly else 'WR')+'_'+str(mode)[:6]+'_'+str(flags & os.O_ACCMODE)+'_'+Path(args[0]).name[:24])
 sys.addaudithook(blocked)
 manager=get_plugin_manager()
 manager.discover_and_load()
