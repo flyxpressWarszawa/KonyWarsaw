@@ -1,0 +1,32 @@
+name: MSW owned LLM triage isolated regression
+on:
+  push:
+    branches: [msw/owned-llm-triage-fix-20261214]
+    paths:
+      - msw-owned-llm/**
+      - .github/workflows/msw-owned-llm-triage-ci.yml
+  pull_request:
+    branches: [msw/local-llm-20261031]
+    paths:
+      - msw-owned-llm/**
+      - .github/workflows/msw-owned-llm-triage-ci.yml
+permissions:
+  contents: read
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact commit without third-party actions
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          git init .
+          git remote add origin https://github.com/flyxpressWarszawa/KonyWarsaw.git
+          git fetch --depth=1 origin "$EXPECTED_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: No-network triage and endpoint tests
+        run: |
+          PYTHONPATH=msw-owned-llm python3 msw-owned-llm/test_leadtriage.py
+          PYTHONPATH=msw-owned-llm python3 msw-owned-llm/test_gateway_triage.py
