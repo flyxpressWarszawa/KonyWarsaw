@@ -1270,3 +1270,185 @@ if __name__=="__main__":
     except Exception as exc:adv_note("STOP",reason=type(exc).__name__)
     if os.getenv("RENDER_SERVICE_ID")==SERVICE:
         print("MSWBWRAP_PREREQUISITES",json.dumps({"bwrap_present":bool(shutil.which("bwrap")),"prlimit_present":bool(shutil.which("prlimit"))}),flush=True)
+
+
+# Tokenjuice: explicit manual-only local compaction, not the upstream terminal hook.
+TJ_STATE=BASE/"msw-atlas-tokenjuice-20261214-r1"
+TJ_REV="825eaa98214c73174156eea582042e1f8b6fdc9a"
+TJ_PINS={"plugin.yaml":"2c48d090d824cd8b5d49ec321449d4a9561ce30a","__init__.py":"0cdacfdec52f615eb23269164512218f34141b92","hermes.py":"aa29a9e6f775f9c27ee5dc69f4d8c4a5a857b109","bridge.py":"da92c103d2453de2a89a21253a1ef663709e9a5a"}
+TJ_LICENSE="MIT License\n\nCopyright (c) 2026 Vincent Koc\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+TJ_LICENSE_PIN="a7cb85a0d651801a2d601d0b31cbbc8b417dff76"
+TJ_CODE=r'''"""MSW manual local compaction variant of Tokenjuice (MIT, Vincent Koc, 2026).
+No terminal hook, process execution, file storage, or network access.
+"""
+import json
+import re
+
+NAME = 'msw_tokenjuice_compact'
+LIMIT = 24000
+RISK = re.compile(r'\b(?:error|warn(?:ing)?|fail(?:ed|ure)?|fatal|traceback|exception|denied|permission|timeout|panic|alert|critical|błąd|ostrzeżenie)\b', re.I)
+SCHEMA = {'name': NAME, 'description': 'Manually compact exact repeated lines of successful, sanitized terminal output. Original output is retained on errors. No terminal execution or automatic transformation.', 'parameters': {'type': 'object', 'properties': {'output': {'type': 'string', 'maxLength': LIMIT}, 'returncode': {'type': 'integer'}}, 'required': ['output', 'returncode'], 'additionalProperties': False}}
+
+
+def compact(args, **_):
+    if type(args) is not dict or set(args) != {'output', 'returncode'} or type(args['output']) is not str or type(args['returncode']) is not int:
+        return json.dumps({'ok': False, 'error': 'invalid_arguments'})
+    raw = args['output']
+    if len(raw) > LIMIT:
+        return json.dumps({'ok': False, 'error': 'input_too_large'})
+    if args['returncode'] != 0:
+        return json.dumps({'ok': True, 'action': 'keep', 'reason': 'nonzero_exit'})
+    if RISK.search(raw):
+        return json.dumps({'ok': True, 'action': 'keep', 'reason': 'diagnostic_text'})
+    lines = raw.splitlines(keepends=True)
+    runs = []
+    pos = 0
+    while pos < len(lines):
+        end = pos + 1
+        while end < len(lines) and lines[end] == lines[pos]:
+            end += 1
+        count = end - pos
+        runs.append({'line': lines[pos], 'repeat': count} if count > 1 else lines[pos])
+        pos = end
+    encoded = json.dumps({'ok': True, 'action': 'compact', 'encoding': 'line_runs_v1', 'runs': runs, 'line_count': len(lines), 'reversible': True}, ensure_ascii=True, separators=(',', ':'))
+    if len(encoded) >= len(json.dumps(raw, ensure_ascii=True)):
+        return json.dumps({'ok': True, 'action': 'keep', 'reason': 'no_savings'})
+    return encoded
+
+
+def register(ctx):
+    ctx.register_tool(name=NAME, toolset='msw_tokenjuice', schema=SCHEMA, handler=compact)
+'''
+TJ_CODE_SHA="9aaf7830d1a134bf19d71f4fa1119422ba67785d9692d34282c9ce5284e9fb82"
+TJ_FIXTURE=r'''import json, os, re, sys
+from pathlib import Path
+src = Path(sys.argv[1]); data = src.read_bytes()
+
+def deny(event, args):
+    if event.startswith(('socket.', 'subprocess.', 'sqlite3.')) or event in ('os.system', 'os.fork', 'os.posix_spawn', 'os.exec', 'os.rename', 'os.remove', 'os.mkdir'):
+        raise PermissionError('offline_fixture')
+    if event == 'open' and len(args) > 2 and isinstance(args[2], int) and args[2] & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND):
+        raise PermissionError('write_fixture')
+sys.addaudithook(deny)
+ns = {'__name__': 'msw_tokenjuice_fixture'}; exec(compile(data, 'msw_tokenjuice', 'exec'), ns)
+class C:
+    def register_tool(self, **kw): self.tool = kw
+c = C(); ns['register'](c)
+assert c.tool['name'] == 'msw_tokenjuice_compact'
+f = c.tool['handler']
+def call(s, rc=0): return json.loads(f({'output': s, 'returncode': rc}))
+raw = 'status ok\r\n' * 100 + 'other text\n' + 'last'
+r = call(raw); assert r['action'] == 'compact' and r['line_count'] == 102
+restored = ''.join(v if isinstance(v, str) else v['line'] * v['repeat'] for v in r['runs']); assert restored == raw
+assert call('status ok\n' * 100, 1) == {'ok': True, 'action': 'keep', 'reason': 'nonzero_exit'}
+assert call('status ok\n' * 100 + 'WARNING: check logs')['reason'] == 'diagnostic_text'
+assert call('unique')['reason'] == 'no_savings'
+assert not call('x' * 24001)['ok']
+assert not call('x', True)['ok']
+assert not json.loads(f({'output': 'x', 'returncode': 0, 'command': 'not permitted'}))['ok']
+print('MSWTOKENJUICE_FIXTURE_OK 9/9')
+'''
+TJ_FIXTURE_SHA="40bfdf4f3e975e5b7812c2397536b29131742008dede926455d29c7270a9aa74"
+
+def tj_note(event,**details):
+    print("MSWTOKENJUICE",event,json.dumps(details,sort_keys=True,separators=(",",":"))[:900],flush=True)
+
+def activate_tokenjuice():
+    if os.getenv("RENDER_SERVICE_ID")!=SERVICE:return
+    os.umask(0o077)
+    if not pdir(HOME) or not pdir(BASE) or not VENV.is_file():return tj_note("HOLD",reason="paths")
+    TJ_STATE.mkdir(mode=0o700,exist_ok=True)
+    if not pdir(TJ_STATE) or TJ_STATE.stat().st_uid!=os.geteuid() or TJ_STATE.stat().st_mode&0o077:return tj_note("HOLD",reason="state_path")
+    with os.fdopen(os.open(TJ_STATE/"lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600),"w") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if (TJ_STATE/"receipt.json").exists():return tj_note("DONE",reason="existing_receipt")
+        _activate_tokenjuice_locked()
+
+def _activate_tokenjuice_locked():
+    import copy
+    from hermes_yaml import safe_load,roundtrip_yaml
+    from tools.plugin_guard import scan_plugin,PLUGIN_SCANNER_VERSION
+    from pm.plugins_state import read_home_selection
+    name="tokenjuice";tool="msw_tokenjuice_compact"
+    plugins=HOME/"plugins";config=HOME/"config.yaml";metadata=plugins/".install-metadata.json";dest=plugins/name
+    if not pdir(plugins) or config.resolve()!=config or metadata.resolve()!=metadata:return tj_note("HOLD",reason="profile_paths")
+    original=safe_bytes(config);metaraw=safe_bytes(metadata)
+    initial=safe_load(original);plugs=initial["plugins"];meta=json.loads(metaraw.decode("utf-8-sig"))
+    if re.search(rb"(?im)^\s*scan_on_install:\s*(false|no|off|0)\b",original):return tj_note("HOLD",reason="scanner_disabled")
+    enabled=list(plugs.get("enabled") or []);entries=plugs.get("entries") or {}
+    if name in enabled or name in entries or name in meta or name in (plugs.get("disabled") or []) or name in (plugs.get("disabled_by_update") or []) or os.path.lexists(dest):return tj_note("HOLD",reason="existing_or_owner_setting")
+    for other in plugins.iterdir():
+        if not pdir(other):continue
+        for mp in (other/"plugin.yaml",other/"plugin.json"):
+            if not mp.is_file():continue
+            manifest=safe_load(safe_bytes(mp))
+            if isinstance(manifest,dict) and (manifest.get("name")==name or tool in (manifest.get("provides_tools") or [])):return tj_note("HOLD",reason="manifest_collision")
+    src=ATLAS/"profiles"/"atlas"/"plugins"/name
+    if not pdir(src):return tj_note("HOLD",reason="source_missing")
+    receipts=[json.loads(line) for line in safe_bytes(ATLAS/"receipts.jsonl").decode().splitlines() if line.strip()]
+    if not any(x.get("plugin")==name and x.get("status")=="VERIFIED" and x.get("revision")==TJ_REV for x in receipts):return tj_note("HOLD",reason="receipt_mismatch")
+    rec=json.loads(safe_bytes(src.parent/".install-metadata.json").decode("utf-8-sig")).get(name,{})
+    if rec.get("revision")!=TJ_REV or rec.get("pinned") is not True or rec.get("allow_removed"):return tj_note("HOLD",reason="source_pin_mismatch")
+    inputs={}
+    for filename,pin in TJ_PINS.items():
+        p=src/filename
+        if p.resolve()!=p:return tj_note("HOLD",reason="source_path",file=filename)
+        data=safe_bytes(p)
+        if inbox_blob(data)!=pin:return tj_note("HOLD",reason="blob_mismatch",file=filename)
+        inputs[filename]=data
+    upstream_verdict=scan_plugin(src).verdict
+    if upstream_verdict!="safe":return tj_note("HOLD",reason="upstream_scanner_"+upstream_verdict)
+    if inbox_blob(TJ_LICENSE.encode())!=TJ_LICENSE_PIN:return tj_note("HOLD",reason="license_pin")
+    if (src/"LICENSE").exists() and inbox_blob(safe_bytes(src/"LICENSE"))!=TJ_LICENSE_PIN:return tj_note("HOLD",reason="staged_license_mismatch")
+    if hashlib.sha256(TJ_CODE.encode()).hexdigest()!=TJ_CODE_SHA or hashlib.sha256(TJ_FIXTURE.encode()).hexdigest()!=TJ_FIXTURE_SHA:return tj_note("HOLD",reason="local_or_fixture_pin")
+    upstream=safe_load(inputs["plugin.yaml"])
+    if upstream.get("name")!=name or str(upstream.get("version"))!="0.10.0" or upstream.get("requires_hermes")!=">=0.22.5":return tj_note("HOLD",reason="manifest")
+    manifest={"name":name,"label":"MSW Tokenjuice – manual lossless line compaction","version":"0.10.0+msw.1","description":"Manual compaction of sanitized successful terminal output only; no binary, automatic hook or external calls.","author":upstream.get("author"),"license":"MIT","kind":"standalone","manifest_version":1,"requires_hermes":upstream.get("requires_hermes"),"provides_tools":[tool],"provides_hooks":[],"capabilities":[]}
+    work=Path(tempfile.mkdtemp(prefix="batch-",dir=TJ_STATE));stage=work/name;stage.mkdir(mode=0o700)
+    (stage/"plugin.yaml").write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+"\n")
+    (stage/"__init__.py").write_text(TJ_CODE)
+    (stage/"LICENSE").write_text(TJ_LICENSE)
+    (stage/"MSW_MODIFICATIONS.md").write_text("Independent limited MIT-compatible implementation of the upstream plugin's local compaction purpose. Original automatic hook and external binary omitted; no upstream code executed. Repeated lines encoded reversibly. Vincent Koc attribution retained. Upstream pinned revision: "+TJ_REV+"\n")
+    compile(TJ_CODE,"msw_tokenjuice","exec")
+    verdict=scan_plugin(stage)
+    if verdict.verdict!="safe":return tj_note("HOLD",reason="local_scanner_"+verdict.verdict)
+    stagehash=digest_folder(stage);localrec=dict(rec)
+    localrec.update(msw_local_variant="tokenjuice-manual-lossless-v1",msw_upstream_revision=TJ_REV,msw_tree_sha256=stagehash)
+    loaded,why,count=test(name,stage,localrec)
+    if not loaded or count!=1:return tj_note("HOLD",reason="isolated_registration",registered=count,detail=str(why)[:120])
+    env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(work),HERMES_HOME=str(work),PYTHONDONTWRITEBYTECODE="1",HERMES_ENABLE_PROJECT_PLUGINS="0",NO_COLOR="1",LANG="C.UTF-8")
+    probe=subprocess.run([str(VENV),"-I","-B","-u","-c",TJ_FIXTURE,str(stage/"__init__.py")],cwd=work,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=27)
+    if probe.returncode!=0 or b"MSWTOKENJUICE_FIXTURE_OK 9/9" not in probe.stdout:return tj_note("HOLD",reason="offline_fixture",returncode=probe.returncode)
+    if digest_folder(stage)!=stagehash or config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):return tj_note("HOLD",reason="concurrent_change")
+    target=roundtrip_yaml().load(original.decode("utf-8-sig"));expected=copy.deepcopy(initial)
+    for obj in (target,expected):
+        obj["plugins"]["enabled"]=enabled+[name]
+        if obj["plugins"].get("entries") is None:obj["plugins"]["entries"]={}
+        obj["plugins"]["entries"][name]={"granted_capabilities":[],"allow_tool_override":False}
+    buf=io.StringIO();roundtrip_yaml().dump(target,buf);new=buf.getvalue().encode()
+    if safe_load(new)!=expected:return tj_note("HOLD",reason="config_roundtrip")
+    new_meta=dict(meta);new_meta[name]=localrec;new_meta_bytes=json.dumps(new_meta,ensure_ascii=False,sort_keys=True).encode()
+    (work/"config.before").write_bytes(original);(work/"metadata.before").write_bytes(metaraw)
+    tj_note("TEST_PASS",source_files=len(inputs),registered=count,fixture="lossless_manual_9_of_9",scanner=PLUGIN_SCANNER_VERSION)
+    installed=False
+    try:
+        if config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):raise ValueError("concurrent_change")
+        os.rename(stage,dest);installed=True
+        atomic(metadata,new_meta_bytes,metaraw);atomic(config,new,original)
+        selection=read_home_selection(HOME).get("plugins",{})
+        if name not in (selection.get("enabled") or []) or safe_load(config.read_bytes())!=expected or json.loads(metadata.read_text())!=new_meta or digest_folder(dest)!=stagehash:raise ValueError("readback")
+        receipt={"name":name,"version":"0.10.0+msw.1","state":"configured_enabled","upstream_revision":TJ_REV,"tree_sha256":stagehash,"registered":count,"fixture":"lossless_manual_9_of_9","readback":"OK"}
+        with (TJ_STATE/"receipt.json").open("x") as f:json.dump(receipt,f,sort_keys=True)
+    except Exception as exc:
+        try:
+            if config.read_bytes()==new:atomic(config,original,new)
+            if config.read_bytes()==original and metadata.read_bytes()==new_meta_bytes:atomic(metadata,metaraw,new_meta_bytes)
+            if installed and config.read_bytes()==original and metadata.read_bytes()==metaraw and digest_folder(dest)==stagehash:os.rename(dest,work/"rolled_back_tokenjuice")
+            tj_note("ROLLBACK",reason=type(exc).__name__,config_restored=config.read_bytes()==original,metadata_restored=metadata.read_bytes()==metaraw)
+        except Exception as e:tj_note("HOLD",reason="rollback_requires_review",detail=type(e).__name__)
+        return
+    tj_note("PRODUCTION_ENABLED",name=name,version="0.10.0+msw.1",registered=count,readback="OK",mode="manual_lossless_only",other_settings_preserved=True)
+
+if __name__=="__main__":
+    try:activate_tokenjuice()
+    except Exception as exc:tj_note("STOP",reason=type(exc).__name__)
