@@ -2185,3 +2185,19 @@ if __name__=="__main__":
     except Exception as exc:emo_note("STOP",reason=type(exc).__name__)
 
 
+
+
+# Try the MIT-attributed reduced Hermes Usage Hook. The original provider-
+# querying footer is intentionally *not* installed. The child performs pinned
+# offline fixture, scanner and atomic readback before setting enabled.
+if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
+    try:
+        _usage_script=Path(__file__).with_name("hermes_usage_manual_activate.py")
+        if _usage_script.is_file() and not _usage_script.is_symlink() and _usage_script.stat().st_size<32000:
+            _run=subprocess.run([sys.executable,"-I","-B","-u",str(_usage_script)],
+                                stdin=subprocess.DEVNULL,timeout=110,check=False)
+            print("MSWUSAGEHOOK_DRIVER "+json.dumps({"exit":_run.returncode}),flush=True)
+        else:
+            print("MSWUSAGEHOOK_DRIVER HOLD script_missing",flush=True)
+    except Exception as _usage_exc:
+        print("MSWUSAGEHOOK_DRIVER HOLD "+type(_usage_exc).__name__,flush=True)
