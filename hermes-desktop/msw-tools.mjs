@@ -12,7 +12,7 @@ export async function mountDesktopTools({get,attach,stop,status,api,open}) {
     '#read{background:#d7efac;color:#163e34;font-weight:650}aside{position:absolute;top:100%;left:0;right:0;max-height:56vh;overflow:auto;background:#f2faf6;color:#183d36;padding:12px 16px;box-shadow:0 6px 14px #0003;border-bottom:1px solid #a3bfb4}'+
     'pre{font:13px/1.45 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0 0}#ref{width:7em}#value{flex:1;min-width:10em}[hidden]{display:none!important}'+
     '</style><nav><b>MSW</b><small id="state">Łączenie…</small><select id="tabs" aria-label="Karta do podłączenia"></select><button id="refresh" title="Odśwież listę kart">↻</button>'+
-    '<button id="read">Odczytaj kartę</button><button id="more">Sterowanie</button><a id="forms" href="msw-dispatch.html" target="_blank" rel="noopener" hidden>Zgłoszenia</a><button id="gateway">Połącz AI</button></nav>'+
+    '<button id="read">Odczytaj kartę</button><button id="more">Sterowanie</button><a id="forms" href="msw-dispatch.html" target="_blank" rel="noopener" hidden>Zgłoszenia</a><button id="gateway">Połączenia</button></nav>'+
     '<aside hidden><section><button id="close">Zwiń</button><button id="list">Lista kart</button><button id="up">W górę</button><button id="down">W dół</button><button id="off">Odłącz</button>'+
     '<input id="ref" placeholder="@e1" aria-label="Numer elementu" maxlength="18"><button id="click">Kliknij</button><input id="value" placeholder="Tekst do wpisania" aria-label="Tekst do wpisania" maxlength="240" autocomplete="off"><button id="type">Wpisz</button></section><pre role="status"></pre></aside>';
   document.body.prepend(host);
@@ -24,6 +24,9 @@ export async function mountDesktopTools({get,attach,stop,status,api,open}) {
   const local=()=>get().gatewayUrl?.replace(/\/$/,'')==='http://127.0.0.1:8642';
   const pinned=Number(new URLSearchParams(location.search).get('tabId'))||0;
   const web=t=>/^https?:\/\//i.test(t?.url||'')&&!!t.id;
+  const linked=local()&&await fetch('http://127.0.0.1:8642/health',{redirect:'error'}).then(r=>r.json()).then(x=>x.chat===true).catch(()=>false);
+  const label=linked?'Qwen MSW · tylko tekst':'Narzędzia lokalne · bez czatu AI';
+  q('#state').title=linked?'Model widzi wpisaną wiadomość i do czterech ostatnich wymian. Strony oraz załączniki pozostają na pulpicie.':'';
   let active=false;
   const refresh=async()=>{
     const saved=Number(tabs.value)||pinned;
@@ -32,7 +35,7 @@ export async function mountDesktopTools({get,attach,stop,status,api,open}) {
     for(const t of rows)tabs.add(new Option((t.title||new URL(t.url).hostname).slice(0,70),String(t.id)));
     if(rows.some(t=>t.id===saved))tabs.value=String(saved);
     else if(rows.length===1&&!pinned)tabs.value=String(rows[0].id);
-    if(!active)q('#state').textContent=local()?'Narzędzia lokalne · bez czatu AI':'Panel Hermesa';
+    if(!active)q('#state').textContent=local()?label:'Panel Hermesa';
     const extras=q('#advanced');if(extras)extras.hidden=!local();
   };
   q('#refresh').onclick=refresh;
@@ -69,7 +72,7 @@ export async function mountDesktopTools({get,attach,stop,status,api,open}) {
     if(!after?.leasedTabIds?.includes(id)||!after.connected)throw Error('Nie udało się podłączyć karty. '+(after?.lastConnectFailure?.reason||(after?.connected?'Brak przypisania':'Brak połączenia')));
     if(after.leasedTabIds.length!==1)throw Error('Wybierz jedną kartę do sterowania.');
     active=true;
-    q('#state').textContent='Karta podłączona · bez czatu AI';
+    q('#state').textContent=linked?'Karta · Qwen (tylko tekst)':'Karta podłączona · bez czatu AI';
     if(tool==='tab_click'||tool==='tab_type')pane.hidden=true;
     const r=await api('/msw/read',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:get().sessionId,tool,...extra})});
     if(!r.ok){const d=await r.json().catch(()=>({}));throw Error('Błąd narzędzia ('+r.status+'). '+(d.error||'Sprawdź kartę.'))}

@@ -1,6 +1,8 @@
 """Build-time Chromium check using a temporary profile and a test-only access key."""
 import asyncio, json, os
 os.environ['DESKTOP_SECRET']='test-only-'+'x'*32
+os.environ['MSW_BROWSER_CHAT_SECRET']='a'*64
+os.environ['MSW_BROWSER_WAKE_URL']='https://fixture.invalid/msw-hermes-wake-v1.php'
 import server
 
 async def main():
@@ -24,6 +26,8 @@ async def main():
         value=result.get('result',{}).get('value')
         if value!='pass': raise RuntimeError('Panel smoke test failed: '+str(value))
         print('MSW full 0.4.2 OK: Chromium, 13 permissions, service worker, Polish UI, anonymous access refused')
+        import check_chat
+        await check_chat.test(server,panel)
         from aiohttp import web
         site=web.Application()
         async def fixture_page(request):

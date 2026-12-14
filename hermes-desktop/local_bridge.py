@@ -1,4 +1,4 @@
-"""MSW localhost adapter for the pinned browser companion, without a model or chat API."""
+"""MSW localhost adapter for the pinned browser companion, with optional MSW text chat."""
 import asyncio, base64, ipaddress, math, os, socket, stat
 from urllib.parse import urlsplit, unquote
 import hmac
@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 
 from aiohttp import web
+
+import chat_api
 
 HOST = '127.0.0.1'
 PORT = 8642
@@ -170,10 +172,12 @@ class _Context:
     def get_session(self, sid):
         return self.sessions.get(sid) if isinstance(sid, str) else None
 
-    def create(self):
+    def create(self, draft=None):
         if len(self.sessions) >= 32:
             raise web.HTTPTooManyRequests()
-        sid = 'msw-' + secrets.token_hex(16)
+        if draft is not None and (not chat_api.DRAFT.fullmatch(draft) or draft in self.sessions):
+            raise web.HTTPConflict()
+        sid = draft or ('msw-' + secrets.token_hex(16))
         self.owners[sid] = dict(session_id=sid,turn_id=secrets.token_hex(16),task_id=secrets.token_hex(16),profile_name='default')
         self.sessions[sid] = dict(id=sid, session_id=sid, title='MSW · Sterowanie kartami',
                                   profile='default', source='hermes_browser', started_at=int(time.time()),
@@ -210,6 +214,7 @@ async def _body(request):
 def _application(token, extension_id, directory, plugin):
     ctx = _Context(token, directory)
     plugin.register(ctx)
+    chat = chat_api.NativeChat(ctx)
     if len(ctx.tools)!=27 or set(plugin.TOOL_NAMES)!=set(ctx.tools):
         raise RuntimeError('Companion tools unavailable')
     origin = 'chrome-extension://' + extension_id
@@ -238,7 +243,7 @@ def _application(token, extension_id, directory, plugin):
                 raise web.HTTPForbidden()
             return web.Response(status=204, headers={
                 'Access-Control-Allow-Origin': origin,
-                'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Hermes-Session-Id',
+                'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Hermes-Session-Id, X-Hermes-Session-Key',
                 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
                 'Cache-Control': 'no-store'})
         # The extension always probes /health without credentials. This endpoint has
@@ -261,12 +266,14 @@ def _application(token, extension_id, directory, plugin):
 
     async def health(request):
         return web.json_response(dict(status='ok', platform='hermes-agent',
-                                      service='MSW browser companion adapter', chat=False))
+                                      service='MSW browser companion adapter', chat=chat_api.configured()))
 
     async def capabilities(request):
+        available = chat_api.configured()
         return web.json_response({'features': {
             'session_resources': True, 'session_chat': False, 'session_chat_streaming': False,
-            'browser_extension_pairing': False, 'models_api': False, 'chat_completions': False,
+            'browser_extension_pairing': False, 'models_api': False, 'chat_completions': available,
+            'chat_completions_streaming': available,
         }, 'endpoints': {'sessions': '/api/sessions'}, 'msw_tools': sorted(set(ctx.tools) | SCROLL.keys())})
 
     async def toolsets(request):
@@ -291,7 +298,8 @@ def _application(token, extension_id, directory, plugin):
         row = ctx.get_session(request.match_info['sid'])
         if not row:
             raise web.HTTPNotFound()
-        return web.json_response({'session':row, 'messages':[]})
+        history = chat.history.get(row['id'], [])
+        return web.json_response({'session':row, 'messages':history, 'data':history})
 
     async def register(request):
         payload = await _body(request)
@@ -426,6 +434,7 @@ def _application(token, extension_id, directory, plugin):
     app.router.add_get('/health', health)
     app.router.add_get('/v1/capabilities', capabilities)
     app.router.add_get('/v1/toolsets', toolsets)
+    app.router.add_post('/v1/chat/completions', chat.complete)
     app.router.add_get('/api/sessions', sessions)
     app.router.add_post('/api/sessions', sessions)
     app.router.add_get('/api/sessions/{sid}', session)

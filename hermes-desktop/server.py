@@ -1,3 +1,4 @@
+import central
 import asyncio, os, secrets, hashlib, hmac, time, json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,6 +23,7 @@ def same_origin(request):
 
 @web.middleware
 async def gate(request,handler):
+    if request.path in central.ROUTES: return await central.transfer(request)
     if not same_origin(request): raise web.HTTPForbidden()
     if request.path not in ('/health','/session','/launch','/') and not authorized(request): raise web.HTTPUnauthorized()
     try: response=await handler(request)
@@ -304,7 +306,8 @@ async def cleanup(app):
             if e.errno not in (errno.ENOTEMPTY,errno.EBUSY): raise
     PROFILE.cleanup()
 
-app=web.Application(middlewares=[gate],client_max_size=18000)
+app=web.Application(middlewares=[gate],client_max_size=40000)
+for path in central.ROUTES: app.router.add_post(path,central.transfer)
 app.router.add_get('/health',health);app.router.add_get('/',home);app.router.add_post('/session',session)
 app.router.add_get('/launch',launch);app.router.add_post('/api',api);app.router.add_get('/websockify',socket)
 app.router.add_static('/', '/usr/share/novnc/',show_index=False)
