@@ -207,7 +207,16 @@ class ModelRuntime:
             try:
                 return leadtriage.generate(self,prompt)
             except ValueError as exc:
-                if str(exc)=='triage_conflict': raise Fault('triage_needs_review',422) from None
+                if str(exc)=='triage_conflict':
+                    hint=leadtriage.strong_hint(leadtriage.parse(prompt))
+                    if hint is not None:
+                        # Honest provenance: the model disagreed, the suggestion is from rules.
+                        return {'text':json.dumps({'category':hint},separators=(',',':')),
+                            'category':hint,'classification_source':'msw_rules_after_model_disagreement',
+                            'model_invoked':True,'review_required':True,
+                            'classification_verified':False,'actions_executed':False,
+                            'tokens_generated':0,'prompt_tokens':0,'elapsed_ms':0}
+                    raise Fault('triage_needs_review',422) from None
                 raise Fault('triage_invalid_output',422) from None
         finally:
             self.lock.release()
