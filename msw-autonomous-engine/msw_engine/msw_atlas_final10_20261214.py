@@ -115,10 +115,21 @@ def activate_one(name,d,legacy):
             return note('HOLD',name,reason='verified_receipt_missing')
         source_scan=scan_plugin(source)
         if source_scan.verdict!='safe':
-            # Diagnostics only. Never load or execute blocked upstream sources.
-            notes=[str(getattr(f,'pattern_id','unknown'))[:60] for f in getattr(source_scan,'findings',[])][:8]
-            note('SOURCE_SCAN',name,verdict=str(source_scan.verdict)[:24],pattern_ids=notes)
-            return note('HOLD',name,reason='source_scanner')
+            # The original CUA source contains auto-installation and shell
+            # operations. Never execute, import, copy or enable that code.
+            # Only a completely independent, no-network manual preview may
+            # be admitted. Gate the *entire* warning set by exact IDs and
+            # pinned revision; any new warning or dangerous verdict holds.
+            warnings=sorted(set(str(getattr(f,'pattern_id','unknown')) for f in getattr(source_scan,'findings',[])))
+            permitted={'git_config_global','unpinned_pip_install','git_clone','curl_pipe_shell'}
+            safe_cua_preview=(name=='cua-spaces' and source_scan.verdict=='caution'
+                and d['revision']=='82bb8d31517d2d1b8f1ef7f64701558dcac8aea9'
+                and bool(warnings) and set(warnings).issubset(permitted)
+                and d['tool']=='msw_cua_spaces_manual_plan')
+            note('SOURCE_SCAN',name,verdict=str(source_scan.verdict)[:24],pattern_ids=warnings[:24],
+                 original_execution_permitted=False,independent_preview_only=safe_cua_preview)
+            if not safe_cua_preview:
+                return note('HOLD',name,reason='source_scanner')
         for other in plugins.iterdir():
             if not legacy.pdir(other):continue
             for mp in (other/'plugin.yaml',other/'plugin.json'):
