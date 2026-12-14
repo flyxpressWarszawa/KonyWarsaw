@@ -169,5 +169,27 @@ class SignedWorkerGateTests(unittest.TestCase):
             hermes_business_guard({'action': 'first_email', 'facts': row}, Path('.'))
 
 
+class PolicyRuntimeSmokeTests(unittest.TestCase):
+    def test_feature_flag_off(self):
+        import os
+        from unittest.mock import patch
+        from msw_engine.hermes_policy_probe import run
+        with patch.dict(os.environ, {"MSW_HERMES_POLICY_ENABLED": "0"}):
+            self.assertEqual(run()["state"], "disabled")
+
+    def test_feature_flag_on_no_external_actions(self):
+        import os
+        from unittest.mock import patch
+        from msw_engine.hermes_policy_probe import run
+        with patch.dict(os.environ, {"MSW_HERMES_POLICY_ENABLED": "1",
+                                     "MSW_RUNTIME_MODE": "render-free"}):
+            result = run()
+            self.assertEqual(result["state"], "ready_local_only")
+            self.assertTrue(result["capability_registered"])
+            self.assertEqual(result["synthetic_checks_passed"], 4)
+            self.assertFalse(result["outbound_action_performed"])
+            self.assertFalse(result["payments_performed"])
+
+
 if __name__ == '__main__':
     unittest.main()
