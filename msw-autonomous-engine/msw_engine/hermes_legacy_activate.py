@@ -1960,3 +1960,13 @@ if __name__ == "__main__":
             print("MSWMEMLOCK HOLD source_missing",flush=True)
     except Exception as _mem_error:
         print("MSWMEMLOCK STOP",type(_mem_error).__name__,flush=True)
+
+
+# Additional Atlas wave: at most five pinned, offline-tested candidates.
+# This executes after the existing activation stages and preserves their receipts.
+if __name__ == "__main__":
+    try:
+        from hermes_atlas_batch09 import main as _activate_next_five
+        _activate_next_five()
+    except Exception as _batch_error:
+        print("MSWATLAS5 HOLD "+json.dumps({"reason":type(_batch_error).__name__}),flush=True)
