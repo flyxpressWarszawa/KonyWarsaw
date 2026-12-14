@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import io
+import hmac
+import secrets
+import time
 import json
 import os
 import re
@@ -26,8 +29,10 @@ def _opener():
         urllib.request.ProxyHandler({}), NoRedirect()
     )
 
-def _request(path: str, data: bytes | None = None, token: str = "") -> dict:
+def _request(path: str, data: bytes | None = None, token: str = "", owner: bool = False) -> dict:
     headers = {"Accept": "application/json", "User-Agent": "MSW-Hermes-Voice/0.1"}
+    if owner:
+        headers["X-MSW-Voice-Key"] = token
     if data is not None:
         headers.update({"Content-Type": "audio/wav", "X-MSW-Voice-Key": token})
     req = urllib.request.Request(BASE + path, data=data, headers=headers,
@@ -109,3 +114,55 @@ def transcribe_synthetic(filename: str) -> dict:
             "model": "faster-whisper-tiny", "synthetic": True,
             "manual_review_required": True, "customer_audio_allowed": False,
             "storage": "no", "additional_api_cost": 0}
+
+
+# Single-use, time-bounded upload handoff. No audio enters a language-model prompt.
+_TICKET = re.compile(r"[a-f0-9]{32}\Z")
+_PURPOSE = "msw.voice.upload.v1"
+
+
+def issue_upload_link() -> dict:
+    token = os.environ.get("MSW_VOICE_TOKEN", "")
+    if len(token) < 40 or any(ch.isspace() for ch in token):
+        return {"ok": False, "code": "voice_token_not_configured"}
+    expires = int(time.time()) + 600
+    nonce = secrets.token_hex(16)
+    msg = f"{_PURPOSE}:{expires}:{nonce}".encode("ascii")
+    signature = hmac.new(token.encode(), msg, "sha256").hexdigest()
+    proof = f"v1.{expires}.{nonce}.{signature}"
+    return {
+        "ok": True, "upload_url": BASE + "/upload#" + proof,
+        "valid_for_seconds": 600, "single_use": True,
+        "consent_collected": False, "explicit_consent_required": True,
+        "audio_limit_seconds": MAX_SECONDS, "audio_limit_bytes": MAX_BYTES,
+        "manual_review_required": True,
+        "instruction": "Share only with the customer who requested the voice upload. "
+                       "The customer must actively check consent on the upload form. "
+                       "Do not include the link in public pages or bulk messages.",
+    }
+
+
+def fetch_upload_result(ticket: str) -> dict:
+    if not isinstance(ticket, str) or not _TICKET.fullmatch(ticket):
+        return {"ok": False, "code": "invalid_ticket"}
+    token = os.environ.get("MSW_VOICE_TOKEN", "")
+    if len(token) < 40 or any(ch.isspace() for ch in token):
+        return {"ok": False, "code": "voice_token_not_configured"}
+    result = _request("/v1/result/" + ticket, token=token, owner=True)
+    if not (result.get("ok") is True
+            and result.get("model") == "faster-whisper-tiny"
+            and result.get("manual_review_required") is True
+            and result.get("consent_recorded") is True
+            and result.get("raw_audio_stored") is False
+            and result.get("deleted_from_inbox") is True
+            and result.get("external_model_calls") == 0
+            and isinstance(result.get("text"), str)):
+        return {"ok": False, "code": result.get("code", "ticket_missing_or_expired"),
+                "review_required": True}
+    return {
+        "ok": True, "text": result["text"][:2000],
+        "model": "faster-whisper-tiny", "consent_recorded": True,
+        "manual_review_required": True, "deleted_from_inbox": True,
+        "external_model_calls": 0, "source": "MSW private voice inbox",
+        "important": "Do not act on names, numbers, addresses or diagnoses without confirming with the customer."
+    }
