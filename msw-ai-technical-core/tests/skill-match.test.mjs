@@ -100,3 +100,18 @@ test('form repair prioritises validation and error handling over conversion', ()
     {name:'form-handling',title:'Walidacja formularza, obsługa błędów i zachowanie wpisanych danych'}]);
   assert.equal(r.matches[0].id,'form-handling');
 });
+
+test('scope review outranks generic buyer discovery in name/title-only rows', () => {
+  // Synthetic metadata-only regression: no private catalogue contents or customer data.
+  const r = routeSkill('klient przysłał kosztorys, sprawdź zakres naprawy', [
+    {name:'buyer-discovery-canvas',title:'Rozpoznanie celu klienta przed wyceną'},
+    {name:'proposal-and-quote-drafter',title:'Opracowanie oferty i kosztorysu'},
+    {name:'repair-estimate-reviewer',title:'Kontrola kosztorysu naprawy i zakresu zgody klienta',repo:'example/automotive-skills'},
+    {name:'quote-email',title:'Projekt wiadomości z wyceną dla klienta'}
+  ]);
+  assert.equal(r.domain,'estimate');
+  assert.equal(r.matches[0].id,'proposal-and-quote-drafter');
+  assert.equal(r.matches[0].reviewRequired,true);
+  assert.equal(r.matches[0].actionsExecuted,false);
+  assert.equal(r.matches.some(x => ['repair-estimate-reviewer','quote-email'].includes(x.id)),false);
+});
