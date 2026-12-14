@@ -1081,3 +1081,192 @@ def _activate_security_locked():
 if __name__=="__main__":
     try:activate_security()
     except Exception as exc:security_note("STOP",reason=type(exc).__name__)
+
+
+# MSW Atlas: retain upstream model-map/profile providers; routing edits only in operator CLI.
+ADV_STATE=BASE/"msw-atlas-advanced-delegation-20261214-r1"
+ADV_REV="a2cd37a61a887b9f82125be046bb7e096e349610"
+ADV_PINS={
+    "plugin.yaml":"ecaa443be028e18284bbeee3bfa097de2e091473",
+    "__init__.py":"ceb2af15db46caf064b4dd362d1742e5cdd71e96",
+    "model_map.py":"99debac9fbc37b536af874ef137ba27241062154",
+    "profile_routes.py":"937f384d10341db4cc1a10b2b1a2b8a5b9db9ad8",
+    "cli.py":"766527daeb279e11f784b398e0d9618624fdba34",
+    "store.py":"e2e5c747a325930f7bf6ddd8087b28e555f25d0c",
+    "LICENSE":"5700b997827973cb0eb6d84a2782bb08a5872434",
+}
+ADV_ENTRY=r'''"""MSW adaptation of MIT-licensed Advanced Delegation (Nous Research).
+Original providers and operator CLI. In-chat status only, no automatic switching.
+"""
+import json
+
+def register(ctx):
+    from .model_map import ModelMapDelegationProvider
+    from .profile_routes import ProfilesDelegationProvider
+    from . import cli, store
+
+    ctx.register_delegation_provider(ModelMapDelegationProvider())
+    ctx.register_delegation_provider(ProfilesDelegationProvider())
+
+    def status(raw_args=""):
+        section=store.delegation_section()
+        mode=store.current_mode(section)
+        return json.dumps({"backend":mode if mode in ("default","model_map","profile_routes") else "other",
+            "model_routes":len(store.routes(section)),
+            "profile_routes":len(store.listed_profiles(section)),
+            "operator_configuration_required":True},sort_keys=True)
+
+    ctx.register_command("msw-delegation",status,
+        description="Read-only route counts; no route changes.",args_hint="")
+    ctx.register_cli_command(name="delegation",help="Delegation modes (operator console)",
+        setup_fn=cli.setup_parser,handler_fn=cli.handle,
+        description="Configure approved subagent routes from the local operator console.")
+'''
+ADV_FIXTURE=r'''import json,os,sys,shutil
+from pathlib import Path
+from hermes_cli.plugins import PluginManager
+from hermes_cli.plugins_discovery import gate_manifest
+from hermes_cli.plugins_loader import _resolve_plugin_load_timeout
+from agent.delegation_registry import _registry
+_resolve_plugin_load_timeout()
+def deny(event,args):
+    if event.startswith(("socket.","subprocess.")) or event in ("os.system","os.fork","os.posix_spawn","os.exec"):
+        raise PermissionError("offline")
+    if event=="open" and len(args)>2 and isinstance(args[0],str) and args[0].startswith("/var/data/msw-hermes/home/"):
+        rel=Path(args[0][len("/var/data/msw-hermes/home/"):]).parts
+        flags=args[2] if isinstance(args[2],int) else 0
+        mode=args[1] if len(args)>1 else None
+        readonly=mode in (None,"r","rb") and not flags&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND)
+        if readonly and len(rel)>=4 and rel[0]=="tools" and (rel[1]=="python" or rel[1].startswith("python-3.14.9")) and ".." not in rel and not set(rel)&{".ssh",".aws","vault","secrets"} and Path(args[0]).suffix in (".py",".pyc",".so",".pth",".json",".pyi"):
+            return
+        raise PermissionError("production_home")
+sys.addaudithook(deny)
+manager=PluginManager()
+name="advanced-delegation"
+rows=manager._scan_directory(Path.cwd()/"plugins",source="user")
+manifest=next(m for m in rows if m.name==name)
+assert gate_manifest(manifest,set(),{name}).action=="load"
+manager._load_plugin(manifest)
+row=next(r for r in manager.list_plugins() if r.get("name")==name)
+assert row.get("enabled") and not row.get("error")
+a=_registry.get_provider("model_map");b=_registry.get_provider("profile_routes")
+assert a is not None and b is not None
+assert a.task_parameters({})=={} and b.task_parameters({})=={}
+assert a.route_task({}, {})=={} and b.route_task({}, {})=={}
+cfg={"backends":{"model_map":{"options":[{"name":"fixture","description":"synthetic","provider":"fixture_provider","model":"fixture_model"}]},"profile_routes":{"profiles":[{"name":"fixture_profile","description":"synthetic"}]}}}
+assert a.task_parameters(cfg)["option"]["enum"]==["fixture"]
+assert b.task_parameters(cfg)["profile"]["enum"]==["fixture_profile"]
+assert a.route_task({"option":"fixture"},cfg)["model"]=="fixture_model"
+assert b.route_task({"profile":"fixture_profile"},cfg)["profile"]=="fixture_profile"
+print("MSWADV_FIXTURE_OK 2")
+'''
+def adv_note(event,**details):
+    print("MSWADVDELEGATION",event,json.dumps(details,sort_keys=True,separators=(",",":"))[:900],flush=True)
+
+def activate_advanced_delegation():
+    if os.getenv("RENDER_SERVICE_ID")!=SERVICE:return
+    os.umask(0o077)
+    if not pdir(HOME) or not pdir(BASE) or not VENV.is_file():return adv_note("HOLD",reason="paths")
+    ADV_STATE.mkdir(mode=0o700,exist_ok=True)
+    if not pdir(ADV_STATE) or ADV_STATE.stat().st_uid!=os.geteuid() or ADV_STATE.stat().st_mode&0o077:return adv_note("HOLD",reason="state_path")
+    with os.fdopen(os.open(ADV_STATE/"lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600),"w") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if (ADV_STATE/"receipt.json").exists():return adv_note("DONE",reason="existing_receipt")
+        _activate_advanced_locked()
+
+def _activate_advanced_locked():
+    import copy
+    from hermes_yaml import safe_load,roundtrip_yaml
+    from tools.plugin_guard import scan_plugin,PLUGIN_SCANNER_VERSION
+    from pm.plugins_state import read_home_selection
+    name="advanced-delegation";plugins=HOME/"plugins";config=HOME/"config.yaml";metadata=plugins/".install-metadata.json";dest=plugins/name
+    original=safe_bytes(config);metaraw=safe_bytes(metadata)
+    initial=safe_load(original);plugs=initial["plugins"];meta=json.loads(metaraw.decode("utf-8-sig"))
+    if re.search(rb"(?im)^\s*scan_on_install:\s*(false|no|off|0)\b",original):return adv_note("HOLD",reason="scanner_disabled")
+    enabled=list(plugs.get("enabled") or []);entries=plugs.get("entries") or {}
+    if name in enabled or name in entries or name in meta or name in (plugs.get("disabled") or []) or name in (plugs.get("disabled_by_update") or []) or os.path.lexists(dest):return adv_note("HOLD",reason="existing_or_owner_setting")
+    delegation=initial.get("delegation") or {}
+    if not isinstance(delegation,dict) or delegation.get("backend") not in (None,"","default"):return adv_note("HOLD",reason="nondefault_backend")
+    backends=delegation.get("backends") or {}
+    if not isinstance(backends,dict) or any(backends.get(k) for k in ("model_map","profile_routes")):return adv_note("HOLD",reason="existing_routes_require_review")
+    for other in plugins.iterdir():
+        if not pdir(other):continue
+        for mp in (other/"plugin.yaml",other/"plugin.json"):
+            if not mp.is_file():continue
+            manifest=safe_load(safe_bytes(mp))
+            if not isinstance(manifest,dict):continue
+            if manifest.get("name")==name or any("msw-delegation" in (manifest.get(k) or []) or "delegation" in (manifest.get(k) or []) for k in ("commands","provides_commands")):return adv_note("HOLD",reason="command_collision")
+            if set(manifest.get("provides_delegation_providers") or [])&{"model_map","profile_routes"}:return adv_note("HOLD",reason="provider_collision")
+    src=ATLAS/"profiles"/"atlas"/"plugins"/name
+    if not pdir(src):return adv_note("HOLD",reason="source_missing")
+    receipts=[json.loads(line) for line in safe_bytes(ATLAS/"receipts.jsonl").decode().splitlines() if line.strip()]
+    if not any(x.get("plugin")==name and x.get("status")=="VERIFIED" and x.get("revision")==ADV_REV for x in receipts):return adv_note("HOLD",reason="receipt_mismatch")
+    rec=json.loads(safe_bytes(src.parent/".install-metadata.json").decode("utf-8-sig")).get(name,{})
+    if rec.get("revision")!=ADV_REV or rec.get("pinned") is not True or rec.get("allow_removed"):return adv_note("HOLD",reason="source_pin_mismatch")
+    inputs={}
+    for filename,pin in ADV_PINS.items():
+        p=src/filename
+        if p.resolve()!=p:return adv_note("HOLD",reason="source_path",file=filename)
+        data=safe_bytes(p)
+        if inbox_blob(data)!=pin:return adv_note("HOLD",reason="blob_mismatch",file=filename)
+        inputs[filename]=data
+    upstream=scan_plugin(src)
+    if upstream.verdict!="safe":return adv_note("HOLD",reason="upstream_scanner_"+upstream.verdict)
+    manifest=safe_load(inputs["plugin.yaml"])
+    if manifest.get("name")!=name or str(manifest.get("version"))!="1.2.1":return adv_note("HOLD",reason="manifest")
+    if manifest.get("provides_hooks") or manifest.get("requires_env") or manifest.get("python_dependencies"):return adv_note("HOLD",reason="unexpected_manifest")
+    manifest.update(version="1.2.1+msw.1",description="Original model-map/profile delegation providers; operator CLI for routing changes. Existing route preserved.",license="MIT")
+    work=Path(tempfile.mkdtemp(prefix="batch-",dir=ADV_STATE));stage=work/name;stage.mkdir(mode=0o700)
+    for filename,data in inputs.items():
+        if filename=="__init__.py":data=ADV_ENTRY.encode()
+        elif filename=="plugin.yaml":data=(json.dumps(manifest,ensure_ascii=False,indent=2)+"\n").encode()
+        if filename.endswith(".py"):compile(data,filename,"exec")
+        (stage/filename).write_bytes(data)
+    local=scan_plugin(stage)
+    if local.verdict!="safe":return adv_note("HOLD",reason="local_scanner_"+local.verdict)
+    stagehash=digest_folder(stage);localrec=dict(rec)
+    localrec.update(msw_local_variant="advanced-delegation-operator-routes-v1",msw_upstream_revision=ADV_REV,msw_tree_sha256=stagehash)
+    loaded,why,count=test(name,stage,localrec)
+    if not loaded or count<1:return adv_note("HOLD",reason="isolated_registration",registered=count,detail=str(why)[:120])
+    fixture=work/"fixture";fixture.mkdir(mode=0o700);(fixture/"plugins").mkdir();(fixture/"bundled").mkdir()
+    shutil.copytree(stage,fixture/"plugins"/name)
+    (fixture/"plugins"/".install-metadata.json").write_text(json.dumps({name:localrec}))
+    (fixture/"config.yaml").write_text("plugins:\n  enabled:\n    - advanced-delegation\n  disabled: []\n  auto_update_check_hours: 0\n")
+    env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(fixture),HERMES_HOME=str(fixture),HERMES_BUNDLED_PLUGINS=str(fixture/"bundled"),PYTHONDONTWRITEBYTECODE="1",PYTHONNOUSERSITE="1",HERMES_ENABLE_PROJECT_PLUGINS="0",NO_COLOR="1",LANG="C.UTF-8")
+    probe=subprocess.run([str(VENV),"-I","-B","-u","-c",ADV_FIXTURE],cwd=fixture,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=27)
+    if probe.returncode!=0 or b"MSWADV_FIXTURE_OK 2" not in probe.stdout:return adv_note("HOLD",reason="offline_provider_fixture",returncode=probe.returncode)
+    if digest_folder(stage)!=stagehash or config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):return adv_note("HOLD",reason="concurrent_change")
+    target=roundtrip_yaml().load(original.decode("utf-8-sig"));expected=copy.deepcopy(initial)
+    for obj in (target,expected):
+        obj["plugins"]["enabled"]=enabled+[name]
+        if obj["plugins"].get("entries") is None:obj["plugins"]["entries"]={}
+        obj["plugins"]["entries"][name]={"granted_capabilities":[],"allow_tool_override":False}
+    buf=io.StringIO();roundtrip_yaml().dump(target,buf);new=buf.getvalue().encode()
+    if safe_load(new)!=expected:return adv_note("HOLD",reason="config_roundtrip")
+    new_meta=dict(meta);new_meta[name]=localrec;new_meta_bytes=json.dumps(new_meta,ensure_ascii=False,sort_keys=True).encode()
+    (work/"config.before").write_bytes(original);(work/"metadata.before").write_bytes(metaraw)
+    adv_note("TEST_PASS",source_files=len(inputs),registered=count,providers=2,fixture="synthetic_route_resolution",scanner=PLUGIN_SCANNER_VERSION)
+    installed=False
+    try:
+        if config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):raise ValueError("concurrent_change")
+        os.rename(stage,dest);installed=True
+        atomic(metadata,new_meta_bytes,metaraw);atomic(config,new,original)
+        selection=read_home_selection(HOME).get("plugins",{})
+        if name not in (selection.get("enabled") or []) or safe_load(config.read_bytes())!=expected or json.loads(metadata.read_text())!=new_meta or digest_folder(dest)!=stagehash:raise ValueError("readback")
+        receipt={"name":name,"version":"1.2.1+msw.1","state":"configured_enabled","upstream_revision":ADV_REV,"tree_sha256":stagehash,"registered":count,"providers":2,"fixture":"synthetic_route_resolution","readback":"OK","backend_preserved":True}
+        with (ADV_STATE/"receipt.json").open("x") as f:json.dump(receipt,f,sort_keys=True)
+    except Exception as exc:
+        try:
+            if config.read_bytes()==new:atomic(config,original,new)
+            if config.read_bytes()==original and metadata.read_bytes()==new_meta_bytes:atomic(metadata,metaraw,new_meta_bytes)
+            if installed and config.read_bytes()==original and metadata.read_bytes()==metaraw and digest_folder(dest)==stagehash:os.rename(dest,work/"rolled_back_advanced")
+            adv_note("ROLLBACK",reason=type(exc).__name__,config_restored=config.read_bytes()==original,metadata_restored=metadata.read_bytes()==metaraw)
+        except Exception as e:adv_note("HOLD",reason="rollback_requires_review",detail=type(e).__name__)
+        return
+    adv_note("PRODUCTION_ENABLED",name=name,version="1.2.1+msw.1",registered=count,providers=2,readback="OK",backend_preserved=True,other_settings_preserved=True)
+
+if __name__=="__main__":
+    try:activate_advanced_delegation()
+    except Exception as exc:adv_note("STOP",reason=type(exc).__name__)
+    if os.getenv("RENDER_SERVICE_ID")==SERVICE:
+        print("MSWBWRAP_PREREQUISITES",json.dumps({"bwrap_present":bool(shutil.which("bwrap")),"prlimit_present":bool(shutil.which("prlimit"))}),flush=True)
