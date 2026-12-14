@@ -7,7 +7,7 @@ from pathlib import Path
 BASE=Path("/var/data/msw-hermes")
 HOME=BASE/"home"
 ATLAS=BASE/"atlas-20261214-a2"
-STATE=BASE/"msw-legacy-activation-20261214-r4"
+STATE=BASE/"msw-legacy-activation-20261214-r5"
 VENV=BASE/"envs/v0.23.0-2bd378ed1b8d/bin/python"
 SERVICE="srv-dbltdb9srm7s73ec0v00"
 
@@ -65,7 +65,8 @@ def digest_folder(path):
 
 PROBE=r'''import json,os,sys,socket
 from pathlib import Path
-from hermes_cli.plugins import get_plugin_manager
+from hermes_cli.plugins import PluginManager
+from hermes_cli.plugins_discovery import gate_manifest
 from hermes_cli.plugins_loader import _resolve_plugin_load_timeout
 _resolve_plugin_load_timeout()
 name=sys.argv[1]
@@ -78,12 +79,17 @@ def blocked(event,args):
         mode=args[1] if len(args)>1 else None
         flags=args[2] if len(args)>2 and isinstance(args[2],int) else 0
         readonly=mode in (None,'r','rb') and not flags&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND)
-        if readonly and len(rel)>=3 and rel[0]=='tools' and rel[1] in ('python','python-3.14.9') and '..' not in rel and not set(rel)&{'.ssh','.aws','vault','secrets'} and Path(args[0]).suffix not in ('.key','.pem','.db','.sqlite','.env'):
+        trusted_runtime=args[0].startswith('/var/data/msw-hermes/home/tools/python-3.14.9/')
+        if readonly and trusted_runtime and '..' not in rel and Path(args[0]).suffix in ('.py','.pyc','.so','.pth','.json','.pyi'):
             return
         raise PermissionError('blocked_'+(rel[0] if rel else 'none')+'_'+(rel[1] if len(rel)>1 else 'none')+'_'+('RO' if readonly else 'WR')+'_'+str(mode)[:6]+'_'+str(flags & os.O_ACCMODE)+'_'+Path(args[0]).name[:24])
 sys.addaudithook(blocked)
-manager=get_plugin_manager()
-manager.discover_and_load()
+sys.argv=sys.argv[:1]
+manager=PluginManager()
+manifests=manager._scan_directory(Path.cwd()/'plugins',source='user')
+manifest=next((m for m in manifests if m.name==name or (m.key or m.name)==name),None)
+if manifest is not None and gate_manifest(manifest,set(),{name,manifest.name}).action=='load':
+    manager._load_plugin(manifest)
 rows=[r for r in manager.list_plugins() if r.get('source')=='user' and r.get('key')==name]
 if not rows:
     rows=[r for r in manager.list_plugins() if r.get('source')=='user' and r.get('name')==name]
