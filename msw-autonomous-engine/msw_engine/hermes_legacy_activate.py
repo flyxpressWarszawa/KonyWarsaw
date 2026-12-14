@@ -2148,8 +2148,17 @@ def _activate_emotion_preview_locked():
     loaded,why,count=test(name,stage,localrec)
     if not loaded or count!=1:return emo_note("HOLD",reason="isolated_registration",registered=count,detail=str(why)[:120])
     env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(work),HERMES_HOME=str(work),PYTHONDONTWRITEBYTECODE="1",PYTHONNOUSERSITE="1",HERMES_ENABLE_PROJECT_PLUGINS="0",NO_COLOR="1",LANG="C.UTF-8")
-    probe=subprocess.run([str(VENV),"-I","-B","-u","-c",EMO_FIXTURE,str(stage)],cwd=work,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=27)
-    if probe.returncode!=0 or b"MSWEMOTION_FIXTURE_OK 10/10" not in probe.stdout:return emo_note("HOLD",reason="offline_fixture",returncode=probe.returncode)
+    # Load only known standard-library dependencies before the fixture installs
+    # its existing audit hook. The reviewed plugin and data are still loaded
+    # afterwards; no runtime-directory allowlist or audit-hook exception added.
+    bootstrap="import bisect, dataclasses, functools, hashlib, re, string, typing\n"
+    probe=subprocess.run([str(VENV),"-I","-B","-u","-c",bootstrap+EMO_FIXTURE,str(stage)],cwd=work,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=27)
+    if probe.returncode!=0 or b"MSWEMOTION_FIXTURE_OK 10/10" not in probe.stdout:
+        # Never log raw fixture output, input, absolute paths or exception text.
+        diag=probe.stdout.decode("utf-8","replace")[-6000:]
+        kinds=re.findall(r"(?m)^(AssertionError|PermissionError|ImportError|ModuleNotFoundError|RuntimeError|AttributeError|ValueError|TypeError|FileNotFoundError|RecursionError|SyntaxError|KeyError|IndexError|OSError|UnicodeError)(?::|$)",diag)
+        lines=re.findall(r'(?m)^\s*File "<string>", line (\d{1,5})(?:,|$)',diag)
+        return emo_note("HOLD",reason="offline_fixture",returncode=probe.returncode,error_type=kinds[-1] if kinds else "unknown",fixture_line=max(0,int(lines[-1])-1) if lines else 0)
     if digest_folder(stage)!=stagehash or config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):return emo_note("HOLD",reason="concurrent_change")
     target=roundtrip_yaml().load(original.decode("utf-8-sig"));expected=copy.deepcopy(initial)
     for obj in (target,expected):
