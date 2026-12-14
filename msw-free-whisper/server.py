@@ -11,6 +11,7 @@ import numpy as np
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from faster_whisper import WhisperModel
+from faster_whisper.audio import decode_audio
 
 MAX_SECONDS = 12
 MAX_BYTES = 400_000
@@ -82,6 +83,30 @@ def read_wav(body: bytes):
     return np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
 
 
+def read_audio(body: bytes, content_type: str):
+    if len(body) > MAX_BYTES or not body:
+        raise HTTPException(413, "audio_size_rejected")
+    if body[:4] == b"RIFF" and body[8:12] == b"WAVE":
+        return read_wav(body)
+    if content_type not in {"application/octet-stream", "audio/ogg", "audio/webm",
+                            "audio/mp4", "audio/mpeg", "audio/x-m4a", "audio/wav"}:
+        raise HTTPException(415, "audio_format_rejected")
+    # Only common, recognizable containers. Reject arbitrary input before decoding.
+    known = (body.startswith(b"OggS") or body.startswith(b"ID3") or
+             body.startswith(bytes.fromhex("1a45dfa3")) or
+             (len(body) >= 12 and body[4:8] == b"ftyp") or
+             (len(body) >= 2 and body[0] == 255 and body[1] >= 224))
+    if not known:
+        raise HTTPException(415, "unknown_audio_container")
+    try:
+        audio = decode_audio(io.BytesIO(body), sampling_rate=16000)
+    except (ValueError, RuntimeError, EOFError, OSError):
+        raise HTTPException(415, "audio_decoding_failed") from None
+    if not 1600 <= len(audio) <= MAX_SECONDS * 16000:
+        raise HTTPException(413, "audio_duration_rejected")
+    return audio
+
+
 def infer(audio):
     with _lock:
         segments, info = _model.transcribe(
@@ -99,14 +124,21 @@ async def transcribe(request: Request):
         raise HTTPException(401, "unauthorized")
     if not _ready:
         raise HTTPException(503, "model_not_ready")
-    if request.headers.get("content-type", "").split(";")[0].lower() != "audio/wav":
-        raise HTTPException(415, "expected_audio_wav")
-    if int(request.headers.get("content-length", "0") or "0") > MAX_BYTES:
-        raise HTTPException(413, "audio_size_rejected")
-    audio = read_wav(await request.body())
+    content_type = request.headers.get("content-type", "").split(";")[0].lower()
+    if content_type not in {"application/octet-stream", "audio/wav", "audio/ogg",
+                            "audio/webm", "audio/mp4", "audio/mpeg", "audio/x-m4a"}:
+        raise HTTPException(415, "audio_format_rejected")
     if _busy.locked():
         raise HTTPException(429, "engine_busy")
+    # Stream body in bounded chunks: chunked HTTP must not bypass MAX_BYTES.
+    parts, total = [], 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_BYTES:
+            raise HTTPException(413, "audio_size_rejected")
+        parts.append(chunk)
     async with _busy:
+        audio = await asyncio.to_thread(read_audio, b"".join(parts), content_type)
         text, info = await asyncio.to_thread(infer, audio)
     return JSONResponse(
         {"ok": True, "text": text[:2000], "language": "pl",
