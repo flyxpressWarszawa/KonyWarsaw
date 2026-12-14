@@ -1,24 +1,32 @@
-# MSW Voice — izolowana wtyczka Hermes Agent
+# MSW Voice 0.2 — narzędzia Hermesa
 
-Integracja z `msw-faster-whisper-pilot` na bezpłatnym Renderze.
-Działa przez natywny PluginManager Hermesa: `plugin.yaml` i `register(ctx)`.
-NIE jest dostawcą LLM ani pełnym systemem produkcyjnej obsługi głosu.
+Wtyczka korzysta z osobnego, działającego serwera [MSW Whisper](https://msw-faster-whisper-pilot.onrender.com) (Render free, lokalny model faster-whisper Tiny).
 
-## Bezpieczny tryb początkowy
+## Udostępnione Hermesowi narzędzia
 
-- Narzędzie `msw_voice_health` sprawdza gotowość usługi i wykonany test syntetyczny.
-- `msw_voice_transcribe_synthetic` przyjmuje wyłącznie nazwy `synthetic-*.wav` z wydzielonego katalogu `/var/data/msw-hermes/voice-test` (lub `MSW_VOICE_TEST_DIR`).
-- Zapisz klucz `MSW_VOICE_TOKEN` tylko w sekrecie środowiska Hermesa, nigdy w pliku wtyczki. To TEN SAM klucz ustawiony po stronie usługi Whisper. Bez klucza transkrypcja jest zablokowana.
-- Plik: WAV, PCM16 mono, 16 kHz, maksymalnie 12 sekund i 400 KB. Żadnych nagrań klientów w pilotażu.
-- Żadnego automatycznego ponowienia błędnego żądania, brak zmian w głównym routerze modeli i brak wysyłek do klientów.
+- `msw_voice_health` — monitorowanie dostępności.
+- `msw_voice_transcribe_synthetic` — syntetyczne WAV, izolowany katalog `/var/data/msw-hermes/voice-test`.
+- `msw_voice_issue_upload_link` — wygeneruj **jednorazowy** prywatny link do formularza nagrania (10 minut), z obowiązkowym potwierdzeniem zgody przez nagrywającego. To **nie wysyła wiadomości do klienta**.
+- `msw_voice_fetch_result` — odbierz transkrypcję po identyfikatorze z formularza. Wynik usuwany z pamięci serwera po odczycie. Brak trwałego archiwum.
 
-## Instalacja (gdy dostęp do powłoki Hermesa jest dostępny)
+## Granice dostępności
 
-Skopiuj katalog `msw-voice` do `~/.hermes/plugins/msw-voice`.
-Wykonaj `hermes plugins enable msw-voice`, przetestuj `msw_voice_health`.
-Konfigurację sekretu wykonaj poprzez istniejący menedżer sekretów operatora (bez wklejania kluczy do czatu/GitHub).
-Dodawanie do produkcyjnej trasy tylko po testach jakości, kosztów i czasu odpowiedzi.
+Model Tiny działa lokalnie na CPU Render, ale bez gwarantowanego SLA; bezpłatny plan zasypia. Maksymalnie 12 sekund nagrania, 400 KB. Serwer odrzuca zły format, brak podpisanego linku, powtórny upload, brak zgody, nieautoryzowany odbiór i nieprawidłowe identyfikatory.
 
-## Dowód
+Treści klientów są przesyłane do serwera Render pod osobnym adresem HTTPS, **nie do zewnętrznego API modelu**. Dźwięk jest przetwarzany wyłącznie w pamięci, bez zapisu pliku; rozpoznany tekst może czekać w pamięci serwera do 10 minut lub do jednokrotnego odbioru.
 
-2026-12-14 00:56:51 UTC — log Render `msw_whisper_inference_test synthetic=true passed=true`; wdrożenie `dep-dcfjt98m7kps73ekdub0`, usługa `srv-dcfjsbk0916s73ba0vlg`.
+Nie udostępniaj jednorazowego linku publicznie, nie zapisuj go w repozytorium i nie rozsyłaj do listy mailingowej. **Nie uruchamiaj automatycznie komunikacji wychodzącej**, połączeń, płatności, zmian danych klientów ani akcji technicznych na podstawie samego transkryptu. Klient musi potwierdzić jego poprawność.
+
+Sekret `MSW_VOICE_TOKEN` znajduje się wyłącznie w ustawieniach środowiska Render po obu stronach. Nie wstawiaj go do plików, ticketów ani odpowiedzi.
+
+## Procedura wykorzystania
+
+1. Hermes odbiera od klienta prośbę o wiadomość głosową i generuje `msw_voice_issue_upload_link`.
+2. Hermes zwraca jednorazowy URL temu klientowi, bez automatycznych wiadomości.
+3. Klient otwiera formularz, wybiera krótkie nagranie i potwierdza zgodę; widzi identyfikator zgłoszenia.
+4. Po podaniu tego identyfikatora Hermes wywołuje `msw_voice_fetch_result`.
+5. Hermes przedstawia transkrypcję klientowi do zatwierdzenia, nie wykonuje na jej podstawie samodzielnych zleceń.
+
+## Testy
+
+Wersja 0.1.1 miała potwierdzone 2/2 narzędzia, skaner safe oraz inferencję syntetycznego WAV. Wersja 0.2.0 wymaga odrębnego dowodu 4/4 narzędzi i testu przebiegu odbioru. Nie oznaczać jako zweryfikowane przed wynikami z logów.
