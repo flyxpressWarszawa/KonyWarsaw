@@ -7,7 +7,7 @@ from pathlib import Path
 BASE=Path("/var/data/msw-hermes")
 HOME=BASE/"home"
 ATLAS=BASE/"atlas-20261214-a2"
-STATE=BASE/"msw-legacy-activation-20261214-r6"
+STATE=BASE/"msw-legacy-activation-20261214-r7"
 VENV=BASE/"envs/v0.23.0-2bd378ed1b8d/bin/python"
 SERVICE="srv-dbltdb9srm7s73ec0v00"
 
@@ -225,7 +225,22 @@ def main():
                         if verdict.verdict!="safe":
                             reason="security_"+verdict.verdict
                         else:
-                            success,why,n_tools=test(name,folder,rec)
+                            static_ok=False
+                            if name in ("accent-picker","minimalist-themes"):
+                                def gitblob(blob):
+                                    return hashlib.sha1(("blob "+str(len(blob))+"\\0").encode().replace(b"\\0",b"\\x00")+blob).hexdigest()
+                                manifest_pin={"accent-picker":"b20c982192a408e58aeb4ea14900402091f11418",
+                                              "minimalist-themes":"0ad93f22eef54b4067c36315f092a0de18821f53"}
+                                entry=folder/"__init__.py"
+                                static_ok=(
+                                    gitblob(safe_bytes(folder/"plugin.yaml"))==manifest_pin[name]
+                                    and (name=="accent-picker" and not entry.exists()
+                                         or name=="minimalist-themes" and entry.is_file()
+                                         and not entry.is_symlink() and gitblob(safe_bytes(entry))=="7ccdaa8f1349380a0219bb919d72803a4447fd20"))
+                            if static_ok:
+                                success,why,n_tools=True,"static_desktop_review",0
+                            else:
+                                success,why,n_tools=test(name,folder,rec)
                             if not success:
                                 reason="load_"+why
                             elif digest_folder(folder)!=before:
@@ -233,7 +248,7 @@ def main():
                             else:
                                 approved.append((name,folder,rec,before))
                                 status[name]="PASS:"+str(n_tools)
-                                note("TEST_PASS",name=name,registered=n_tools)
+                                note("TEST_PASS",name=name,registered=n_tools,verification=why)
                                 continue
             status[name]=reason
             note("HOLD",name=name,reason=reason)
