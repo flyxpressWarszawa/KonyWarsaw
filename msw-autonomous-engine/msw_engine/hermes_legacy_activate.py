@@ -896,3 +896,188 @@ def _activate_cronalytics_locked():
 if __name__=="__main__":
     try:activate_cronalytics()
     except Exception as exc:cron_note('STOP',reason=type(exc).__name__)
+
+
+# Hermes Security: deliberately limited MSW text-only signal review.
+SEC_STATE=BASE/"msw-atlas-hermes-security-20261214-r1"
+SEC_REV="f814c83d070944b376f16b20379867d64cef3d4b"
+SEC_PINS={
+    "plugin.yaml":"da982815ad857bbbe3a5b224fca0b29d4fd66ee3",
+    "__init__.py":"67d60c56b99afc690b45a9271cbf653923830373",
+    "LICENSE":"4606e72e042564097e8780d66c1d4dcb611869bd",
+    "NOTICE":"6a5f1cd06c66f6cf88eea2f70ed6d33c64acc8e3",
+    "THIRD_PARTY_NOTICES.md":"1702147b44bfdeb9229d720150755b2df227c331",
+    "hermes_security/canonical.py":"b20a09880e61779fea8d1b49c0aa0c2e65cdb0de",
+    "hermes_security/target/redact.py":"6a2cdc10a8d18ffe0befe89228bba3513ab2672f",
+    "hermes_security/target/signals.py":"f02b848776a8931586b021ecb99c96f1a7b226c8",
+}
+SEC_CODE=r'''"""MSW limited text-only adaptation of Hermes Security 0.1.6 (Apache-2.0).
+Does not scan files, run code, continue sessions, call providers or send data.
+"""
+import json
+from collections import Counter
+from .hermes_security.target.redact import redact_secrets
+from .hermes_security.target.signals import profile
+
+NAME = 'msw_security_review_text'
+SCHEMA = {'name': NAME, 'description': 'Static review hints for a short synthetic or already sanitized source snippet; no execution or file access. Not a complete audit.', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'maxLength': 16000, 'description': 'Synthetic or already sanitized source text only; never credentials or client data.'}}, 'required': ['text'], 'additionalProperties': False}}
+
+
+def review(args, **_):
+    if type(args) is not dict or set(args) != {'text'} or type(args['text']) is not str or len(args['text']) > 16000:
+        return json.dumps({'ok': False, 'error': 'invalid_text'})
+    try:
+        source = args['text']
+        if len(source.encode('utf-8')) > 32000:
+            return json.dumps({'ok': False, 'error': 'text_too_large'})
+        safe, records = redact_secrets(source)
+        hints, hits = profile(safe.encode('utf-8'))
+        return json.dumps({'ok': True, 'scope': 'text_only_static_hints', 'signals': hints, 'signal_matches': hits, 'potential_secret_types': dict(Counter(x['type'] for x in records)), 'complete_audit': False, 'execution': False, 'network': False}, sort_keys=True)
+    except Exception:
+        return json.dumps({'ok': False, 'error': 'static_review_failed'})
+
+
+def register(ctx):
+    ctx.register_tool(name=NAME, toolset='msw_security', schema=SCHEMA, handler=review)
+'''
+SEC_CODE_SHA="6318e0f7ae971bf34ec09fee4ab032736331182757a4857ae152542c4e4de502"
+SEC_FIXTURE=r'''import hashlib,importlib.util,json,math,os,re,sys
+from collections import Counter
+from itertools import islice
+from pathlib import Path
+src=Path(sys.argv[1]).resolve()
+
+def deny(event,args):
+    if event.startswith(('socket.','subprocess.','sqlite3.')) or event in ('os.system','os.fork','os.posix_spawn','os.exec','os.rename','os.remove','os.mkdir'):
+        raise PermissionError('offline_fixture')
+    if event=='open' and len(args)>2 and isinstance(args[2],int):
+        if args[2]&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND):raise PermissionError('write_fixture')
+        if isinstance(args[0],str) and args[0].startswith('/var/data/msw-hermes/home/'):raise PermissionError('production_home')
+sys.addaudithook(deny)
+spec=importlib.util.spec_from_file_location('msw_security_fixture',src/'__init__.py',submodule_search_locations=[str(src)])
+m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=m;spec.loader.exec_module(m)
+class C:
+    def register_tool(self,**kwargs):self.tool=kwargs
+c=C();m.register(c)
+assert c.tool['name']=='msw_security_review_text'
+f=c.tool['handler']
+def call(a):return json.loads(f(a))
+assert call({'text':''})['ok']
+assert 'exec' in call({'text':'eval(variable)'})['signals']
+assert 'sql' in call({'text':'cursor.execute(query)'})['signals']
+assert 'outbound' in call({'text':'requests.get(url)'})['signals']
+sample='ghp_'+'aB7'*12
+r=call({'text':sample})
+assert r['potential_secret_types'].get('github-token')==1 and sample not in json.dumps(r) and 'fingerprint' not in json.dumps(r)
+assert not call({'text':'a'*16001})['ok']
+assert call({'text':'😀'*16000})['error']=='text_too_large'
+assert not call({'text':'a','path':'/var/data'})['ok']
+assert not call({'text':'a'})['complete_audit']
+print('MSWSECURITY_FIXTURE_OK 10/10')
+'''
+
+def security_note(event,**details):
+    print("MSWSECURITY",event,json.dumps(details,sort_keys=True,separators=(",",":"))[:900],flush=True)
+
+def activate_security():
+    if os.getenv("RENDER_SERVICE_ID")!=SERVICE:return
+    os.umask(0o077)
+    if not pdir(HOME) or not pdir(BASE) or not VENV.is_file():return security_note("HOLD",reason="paths")
+    SEC_STATE.mkdir(mode=0o700,exist_ok=True)
+    if not pdir(SEC_STATE) or SEC_STATE.stat().st_uid!=os.geteuid() or SEC_STATE.stat().st_mode&0o077:return security_note("HOLD",reason="state_path")
+    with os.fdopen(os.open(SEC_STATE/"lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600),"w") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if (SEC_STATE/"receipt.json").exists():return security_note("DONE",reason="existing_receipt")
+        _activate_security_locked()
+
+def _activate_security_locked():
+    import copy
+    from hermes_yaml import safe_load,roundtrip_yaml
+    from tools.plugin_guard import scan_plugin,PLUGIN_SCANNER_VERSION
+    from pm.plugins_state import read_home_selection
+    name="hermes-security";tool="msw_security_review_text"
+    plugins=HOME/"plugins";config=HOME/"config.yaml";metadata=plugins/".install-metadata.json";dest=plugins/name
+    original=safe_bytes(config);metaraw=safe_bytes(metadata)
+    initial=safe_load(original);plugs=initial["plugins"];meta=json.loads(metaraw.decode("utf-8-sig"))
+    if re.search(rb"(?im)^\s*scan_on_install:\s*(false|no|off|0)\b",original):return security_note("HOLD",reason="scanner_disabled")
+    enabled=list(plugs.get("enabled") or []);entries=plugs.get("entries") or {}
+    if name in enabled or name in entries or name in meta or name in (plugs.get("disabled") or []) or name in (plugs.get("disabled_by_update") or []) or os.path.lexists(dest):return security_note("HOLD",reason="existing_or_owner_setting")
+    for other in plugins.iterdir():
+        if not pdir(other):continue
+        for mp in (other/"plugin.yaml",other/"plugin.json"):
+            if not mp.is_file():continue
+            manifest=safe_load(safe_bytes(mp))
+            if isinstance(manifest,dict) and (manifest.get("name")==name or tool in (manifest.get("provides_tools") or [])):return security_note("HOLD",reason="manifest_collision")
+    src=ATLAS/"profiles"/"atlas"/"plugins"/name
+    if not pdir(src):return security_note("HOLD",reason="source_missing")
+    receipts=[json.loads(line) for line in safe_bytes(ATLAS/"receipts.jsonl").decode().splitlines() if line.strip()]
+    if not any(x.get("plugin")==name and x.get("status")=="VERIFIED" and x.get("revision")==SEC_REV for x in receipts):return security_note("HOLD",reason="receipt_mismatch")
+    rec=json.loads(safe_bytes(src.parent/".install-metadata.json").decode("utf-8-sig")).get(name,{})
+    if rec.get("revision")!=SEC_REV or rec.get("pinned") is not True or rec.get("allow_removed"):return security_note("HOLD",reason="source_pin_mismatch")
+    inputs={}
+    for filename,pin in SEC_PINS.items():
+        p=src/filename
+        if p.resolve()!=p:return security_note("HOLD",reason="source_path",file=filename)
+        data=safe_bytes(p)
+        if inbox_blob(data)!=pin:return security_note("HOLD",reason="blob_mismatch",file=filename)
+        inputs[filename]=data
+    if scan_plugin(src).verdict!="safe":return security_note("HOLD",reason="upstream_scanner")
+    if hashlib.sha256(SEC_CODE.encode()).hexdigest()!=SEC_CODE_SHA:return security_note("HOLD",reason="local_code_pin")
+    upstream=safe_load(inputs["plugin.yaml"])
+    if upstream.get("name")!=name or str(upstream.get("version"))!="0.1.6" or upstream.get("license")!="Apache-2.0":return security_note("HOLD",reason="manifest")
+    manifest={"name":name,"label":"MSW Security – text signals only","version":"0.1.6+msw.1","description":"Static signals in supplied synthetic or sanitized text only. No repository scan, network, execution or auto-continue.","author":upstream.get("author"),"license":"Apache-2.0","kind":"standalone","manifest_version":1,"requires_hermes":upstream.get("requires_hermes"),"provides_tools":[tool],"provides_hooks":[],"capabilities":[]}
+    work=Path(tempfile.mkdtemp(prefix="batch-",dir=SEC_STATE));stage=work/name;stage.mkdir(mode=0o700)
+    (stage/"plugin.yaml").write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+"\n")
+    (stage/"__init__.py").write_text(SEC_CODE)
+    for filename in ("LICENSE","NOTICE","THIRD_PARTY_NOTICES.md"):
+        (stage/filename).write_bytes(inputs[filename])
+    package=stage/"hermes_security";target_package=package/"target";target_package.mkdir(parents=True)
+    (package/"__init__.py").write_text('"""MSW text-only package; upstream service intentionally omitted."""\n')
+    (target_package/"__init__.py").write_text('"""MSW selected pure text modules only."""\n')
+    (package/"canonical.py").write_text('"""MSW: reduced upstream canonical helpers to a memory-only hash; all filesystem functions omitted."""\nimport hashlib\ndef secret_fingerprint(value):\n    return "sha256:"+hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]\n')
+    for filename in ("hermes_security/target/redact.py","hermes_security/target/signals.py"):
+        (stage/filename).write_bytes(inputs[filename])
+    (stage/"MSW_MODIFICATIONS.md").write_text("Limited adaptation of Hermes Security 0.1.6. Preserved original text redaction and signal detection. Replaced entry point and package initializers; reduced canonical helper. Omitted all other upstream functionality and automatic hooks. Original authors and Apache-2.0 notices retained.\n")
+    for p in stage.rglob("*.py"):compile(p.read_bytes(),p.name,"exec")
+    verdict=scan_plugin(stage)
+    if verdict.verdict!="safe":return security_note("HOLD",reason="local_scanner_"+verdict.verdict)
+    stagehash=digest_folder(stage);localrec=dict(rec)
+    localrec.update(msw_local_variant="hermes-security-text-signals-v1",msw_upstream_revision=SEC_REV,msw_tree_sha256=stagehash)
+    loaded,why,count=test(name,stage,localrec)
+    if not loaded or count!=1:return security_note("HOLD",reason="isolated_registration",registered=count,detail=str(why)[:120])
+    env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(work),HERMES_HOME=str(work),PYTHONDONTWRITEBYTECODE="1",HERMES_ENABLE_PROJECT_PLUGINS="0",NO_COLOR="1",LANG="C.UTF-8")
+    probe=subprocess.run([str(VENV),"-I","-B","-u","-c",SEC_FIXTURE,str(stage)],cwd=work,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=27)
+    if probe.returncode!=0 or b"MSWSECURITY_FIXTURE_OK 10/10" not in probe.stdout:return security_note("HOLD",reason="offline_fixture",returncode=probe.returncode)
+    if digest_folder(stage)!=stagehash or config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):return security_note("HOLD",reason="concurrent_change")
+    target=roundtrip_yaml().load(original.decode("utf-8-sig"));expected=copy.deepcopy(initial)
+    for obj in (target,expected):
+        obj["plugins"]["enabled"]=enabled+[name]
+        if obj["plugins"].get("entries") is None:obj["plugins"]["entries"]={}
+        obj["plugins"]["entries"][name]={"granted_capabilities":[],"allow_tool_override":False}
+    buf=io.StringIO();roundtrip_yaml().dump(target,buf);new=buf.getvalue().encode()
+    if safe_load(new)!=expected:return security_note("HOLD",reason="config_roundtrip")
+    new_meta=dict(meta);new_meta[name]=localrec;new_meta_bytes=json.dumps(new_meta,ensure_ascii=False,sort_keys=True).encode()
+    (work/"config.before").write_bytes(original);(work/"metadata.before").write_bytes(metaraw)
+    security_note("TEST_PASS",source_files=len(inputs),registered=count,fixture="text_only_10_of_10",scanner=PLUGIN_SCANNER_VERSION)
+    installed=False
+    try:
+        if config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):raise ValueError("concurrent_change")
+        os.rename(stage,dest);installed=True
+        atomic(metadata,new_meta_bytes,metaraw);atomic(config,new,original)
+        selection=read_home_selection(HOME).get("plugins",{})
+        if name not in (selection.get("enabled") or []) or safe_load(config.read_bytes())!=expected or json.loads(metadata.read_text())!=new_meta or digest_folder(dest)!=stagehash:raise ValueError("readback")
+        receipt={"name":name,"version":"0.1.6+msw.1","state":"configured_enabled","upstream_revision":SEC_REV,"tree_sha256":stagehash,"registered":count,"fixture":"text_only_10_of_10","readback":"OK"}
+        with (SEC_STATE/"receipt.json").open("x") as f:json.dump(receipt,f,sort_keys=True)
+    except Exception as exc:
+        try:
+            if config.read_bytes()==new:atomic(config,original,new)
+            if config.read_bytes()==original and metadata.read_bytes()==new_meta_bytes:atomic(metadata,metaraw,new_meta_bytes)
+            if installed and config.read_bytes()==original and metadata.read_bytes()==metaraw and digest_folder(dest)==stagehash:os.rename(dest,work/"rolled_back_hermes_security")
+            security_note("ROLLBACK",reason=type(exc).__name__,config_restored=config.read_bytes()==original,metadata_restored=metadata.read_bytes()==metaraw)
+        except Exception as e:security_note("HOLD",reason="rollback_requires_review",detail=type(e).__name__)
+        return
+    security_note("PRODUCTION_ENABLED",name=name,version="0.1.6+msw.1",registered=count,readback="OK",mode="text_signals_only",other_settings_preserved=True)
+
+if __name__=="__main__":
+    try:activate_security()
+    except Exception as exc:security_note("STOP",reason=type(exc).__name__)
