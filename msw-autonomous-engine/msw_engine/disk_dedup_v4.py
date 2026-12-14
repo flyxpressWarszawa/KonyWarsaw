@@ -95,7 +95,10 @@ def run_once(*, emit=print):
     if not BASE.is_dir() or BASE.is_symlink() or BASE.resolve()!=BASE:
         return {'state':'wrong_volume'}
     device=BASE.lstat().st_dev
-    if not valid(BASE,device) or not valid(VOLUME,device):
+    root_stat=VOLUME.lstat()
+    if (not valid(BASE,device) or not stat.S_ISDIR(root_stat.st_mode)
+            or VOLUME.is_symlink() or root_stat.st_dev!=device
+            or VOLUME.resolve()!=VOLUME):
         return {'state':'wrong_volume'}
     fd=os.open(LOCK,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
     try:
