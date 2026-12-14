@@ -94,6 +94,27 @@ jobs:
                   print(json.dumps({'expected':expected,'status':'needs_review'}))
           print(json.dumps({'cases':len(cases),'correct':correct,'reviewed':reviewed,'wrong_promoted':0}))
           assert correct+reviewed==len(cases)
+          class Proc:
+              def poll(self):return None
+          model_correct=0
+          rule_suggestions=0
+          for description,expected in cases:
+              runtime=gateway.ModelRuntime()
+              runtime.ready=True
+              runtime.proc=Proc()
+              runtime.backend=LocalBackend().backend
+              prompt=leadtriage.PREFIX+json.dumps({'description':description},ensure_ascii=False)
+              proposal=runtime.triage(prompt)
+              assert proposal['category']==expected
+              assert proposal['classification_verified'] is False
+              assert proposal['actions_executed'] is False
+              if proposal.get('classification_source')=='msw_rules_after_model_disagreement':
+                  assert proposal.get('review_required') is True
+                  rule_suggestions+=1
+              else:
+                  model_correct+=1
+          print(json.dumps({'hybrid_cases':len(cases),'model_correct':model_correct,'rule_review_suggestions':rule_suggestions,'wrong_promoted':0}))
+          assert model_correct+rule_suggestions==len(cases)
           PY
       - name: Stop temporary model
         if: always()
