@@ -1962,11 +1962,20 @@ if __name__ == "__main__":
         print("MSWMEMLOCK STOP",type(_mem_error).__name__,flush=True)
 
 
-# Additional Atlas wave: at most five pinned, offline-tested candidates.
-# This executes after the existing activation stages and preserves their receipts.
+# Additional Atlas wave: up to five already-staged candidates.
+# This runs directly in the pinned legacy activator; -I does not expose a
+# repository directory to ordinary imports and no plugin paths are added.
 if __name__ == "__main__":
     try:
-        from hermes_atlas_batch09 import main as _activate_next_five
-        _activate_next_five()
+        STATE = BASE / "msw-atlas-five-20261214-r1"
+        LOW_RISK = frozenset(("emotion-chip", "tracekit", "pomelu", "webly", "getyoutubetranscript"))
+        print("MSWATLAS5 START " + json.dumps({"candidates": sorted(LOW_RISK)}), flush=True)
+        main()
+        _r = STATE / "receipt.json"
+        if _r.is_file() and not _r.is_symlink() and _r.stat().st_size < 4096:
+            _row = json.loads(_r.read_text())
+            print("MSWATLAS5 CONFIGURED " + json.dumps({"names": _row.get("names", []), "count": _row.get("count", 0), "state": _row.get("state")}), flush=True)
+        else:
+            print("MSWATLAS5 HOLD " + json.dumps({"reason": "no_new_configured_receipt"}), flush=True)
     except Exception as _batch_error:
-        print("MSWATLAS5 HOLD "+json.dumps({"reason":type(_batch_error).__name__}),flush=True)
+        print("MSWATLAS5 HOLD " + json.dumps({"reason": type(_batch_error).__name__}), flush=True)
