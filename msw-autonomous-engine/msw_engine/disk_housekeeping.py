@@ -120,7 +120,10 @@ def _scan(base: Path, *, now: float):
 
 
 def run_once(*, emit=print):
-    if os.environ.get("RENDER_SERVICE_ID") != SERVICE:
+    service_id = os.environ.get("RENDER_SERVICE_ID")
+    # The Hermes subprocess may have a sanitized environment. The exact
+    # private volume path, ownership and device below remain mandatory.
+    if service_id and service_id != SERVICE:
         return {"state": "not_render_hermes"}
     if not _source_ok(VOLUME, BASE):
         return {"state": "invalid_volume_or_owner"}
