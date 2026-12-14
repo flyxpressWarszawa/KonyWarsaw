@@ -1,0 +1,39 @@
+name: MSW Hermes operations triage tests
+on:
+  pull_request:
+    paths:
+      - 'msw-autonomous-engine/msw_engine/hermes_operations_triage.py'
+      - 'msw-autonomous-engine/msw_engine/tasks.py'
+      - 'msw-autonomous-engine/tests/test_hermes_operations*.py'
+      - '.github/workflows/msw-hermes-operations-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: msw-hermes-triage-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hermes-triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact tested commit
+        shell: bash
+        run: |
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
+      - name: Compile and run isolated exception tests
+        working-directory: msw-autonomous-engine
+        shell: bash
+        env:
+          MSW_RUNTIME_MODE: render-free
+          PYTHONDONTWRITEBYTECODE: "1"
+          PYTHONPATH: .
+        run: |
+          python3 -m py_compile msw_engine/hermes_operations_triage.py msw_engine/tasks.py
+          python3 -m unittest discover -s tests -p 'test_hermes_operations*.py' -v
