@@ -169,3 +169,23 @@ if __name__=="__main__":
                     })
         except Exception as exc:
             info("DISK_RELEASE_AUDIT_ERROR", type(exc).__name__)
+
+    # MSW verified old-stage and cache hardlink dedup 20261214-r4
+    if os.getenv("RENDER_SERVICE_ID") == "srv-dbltdb9srm7s73ec0v00":
+        try:
+            from importlib.util import module_from_spec, spec_from_file_location
+            source4 = Path(__file__).resolve().with_name("disk_dedup_v4.py")
+            if source4.is_file() and not source4.is_symlink():
+                spec4 = spec_from_file_location("msw_disk_verified_dedup_once", source4)
+                if spec4 and spec4.loader:
+                    module4 = module_from_spec(spec4)
+                    spec4.loader.exec_module(module4)
+                    result4 = module4.run_once()
+                    info("DISK_VERIFIED_DEDUP", {
+                        "state": result4.get("state"),
+                        "deleted_stage": result4.get("deleted_redundant_stage_files", 0),
+                        "deleted_cache_links": result4.get("deleted_release_hardlink_copies_from_cache", 0),
+                        "free_delta_bytes": result4.get("available_delta_bytes", 0),
+                    })
+        except Exception as exc:
+            info("DISK_VERIFIED_DEDUP_ERROR", type(exc).__name__)
