@@ -1452,3 +1452,314 @@ def _activate_tokenjuice_locked():
 if __name__=="__main__":
     try:activate_tokenjuice()
     except Exception as exc:tj_note("STOP",reason=type(exc).__name__)
+
+
+# Local observation batch: privacy-minimized TraceGraph and telemetry events.
+OBS_STATE=BASE/"msw-atlas-observability-20261214-r1"
+TRACE_LICENSE="MIT License\n\nCopyright (c) 2026 lothaire\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+TELEM_LICENSE="MIT License\n\nCopyright (c) 2026 nujovich\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+TRACE_ENTRY=r'''"""MSW reduced, offline Hermes Trace using the original MIT TraceGraph.
+Bounded in-memory event graph; no text, model names, raw IDs or exported files.
+"""
+import json
+import hashlib
+import os
+import threading
+from collections import OrderedDict
+from .tracer import TraceGraph
+
+_lock=threading.RLock()
+_key=os.urandom(16)
+_graphs=OrderedDict()
+_done=dict(turns=0,llm_calls=0,tool_calls=0,errors=0)
+_max_sessions=32
+_max_turns=16
+_max_spans=128
+
+def _anon(v):
+    if not isinstance(v,str) or not v or len(v)>512:return ""
+    return hashlib.blake2b(v.encode("utf-8","replace"),key=_key,digest_size=12).hexdigest()
+
+def _graph(session_id):
+    ident=_anon(session_id)
+    if not ident:return None
+    if ident not in _graphs:
+        if len(_graphs)>=_max_sessions:_graphs.popitem(last=False)
+        _graphs[ident]=TraceGraph(session_id=ident)
+    _graphs.move_to_end(ident)
+    return _graphs[ident]
+
+def _stats(g):
+    spans=[s for t in g.turns for s in t.spans]
+    return dict(turns=len(g.turns),llm_calls=sum(s.kind=="llm_call" for s in spans),
+        tool_calls=sum(s.kind=="tool_call" for s in spans),errors=sum(s.status=="error" for s in spans))
+
+def _event(kind,session_id="",**kw):
+    try:
+        with _lock:
+            ident=_anon(session_id)
+            if not ident:return
+            if kind=="end":
+                g=_graphs.pop(ident,None)
+                if g:
+                    g.finalize(completed=kw.get("completed") is True,interrupted=kw.get("interrupted") is True)
+                    for k,v in _stats(g).items():_done[k]+=v
+                return
+            g=_graph(session_id)
+            if g is None:return
+            g.ensure_started()
+            if kind=="turn":
+                if len(g.turns)>=_max_turns:
+                    old=g.turns.pop(0)
+                    _done["turns"]+=1
+                    _done["llm_calls"]+=sum(s.kind=="llm_call" for s in old.spans)
+                    _done["tool_calls"]+=sum(s.kind=="tool_call" for s in old.spans)
+                    _done["errors"]+=sum(s.status=="error" for s in old.spans)
+                g._active_tool_spans.clear()
+                g._active_llm_span=None
+                g.start_turn()
+            elif kind=="reply":g.end_turn()
+            elif kind in ("api_begin","tool_begin"):
+                if g._current_turn is None:g.start_turn()
+                if len(g._current_turn.spans)>=_max_spans:return
+                if kind=="api_begin":g.start_llm_call()
+                else:g.start_tool_call("tool",_anon(kw.get("tool_call_id")))
+            elif kind=="api_end":g.end_llm_call(status="completed")
+            elif kind=="api_error":g.end_llm_call(status="error")
+            elif kind=="tool_end":
+                status=kw.get("status")
+                state="error" if status in ("error","failed","failure") else "completed" if status in ("ok","completed","success") else "unknown"
+                g.end_tool_call("tool",_anon(kw.get("tool_call_id")),status=state)
+    except Exception:
+        return None
+
+def _callback(kind):
+    def handle(session_id="",**kw):
+        _event(kind,session_id,**kw)
+    return handle
+
+def _summary(raw_args=""):
+    with _lock:
+        d=dict(_done)
+        for g in _graphs.values():
+            for k,v in _stats(g).items():d[k]+=v
+        return json.dumps(dict(d,scope="process_only",active_graphs=len(_graphs),content_stored=False,
+            raw_session_ids_stored=False,export=False,retention_bounded=True),sort_keys=True)
+
+def register(ctx):
+    for hook,kind in (("pre_llm_call","turn"),("post_llm_call","reply"),("pre_api_request","api_begin"),
+        ("post_api_request","api_end"),("api_request_error","api_error"),("pre_tool_call","tool_begin"),
+        ("post_tool_call","tool_end"),("on_session_finalize","end"),("on_session_reset","end")):
+        ctx.register_hook(hook,_callback(kind))
+    ctx.register_command("msw-trace",_summary,description="Aggregate redacted local execution graphs.",args_hint="")
+'''
+TELEM_ENTRY=r'''"""MSW reduced, local-only adaptation of MIT Hermes Telemetry (nujovich).
+Observe actual reported usage, latency and error events without budgets or payloads.
+"""
+import json
+import math
+from collections import deque
+from threading import RLock
+_lock=RLock()
+_counts=dict(api_completed=0,api_errors=0,tool_events=0,tool_errors=0,tool_unknown=0,
+    input_tokens=0,output_tokens=0,usage_missing=0)
+_api_ms=deque(maxlen=1024)
+_tool_ms=deque(maxlen=1024)
+
+def _n(v):
+    return v if type(v) is int and 0<=v<=1000000000 else 0
+def _latency(v,scale):
+    if type(v) not in (int,float) or not 0<=v<=86400000 or not math.isfinite(v):return None
+    return round(v*scale)
+def _api(usage=None,api_duration=None,**_):
+    with _lock:
+        _counts["api_completed"]+=1
+        if isinstance(usage,dict) and any(type(usage.get(k)) is int and usage[k]>=0 for k in ("input_tokens","output_tokens")):
+            _counts["input_tokens"]+=_n(usage.get("input_tokens"))
+            _counts["output_tokens"]+=_n(usage.get("output_tokens"))
+        else:_counts["usage_missing"]+=1
+        ms=_latency(api_duration,1000)
+        if ms is not None:_api_ms.append(ms)
+def _error(**_):
+    with _lock:_counts["api_errors"]+=1
+def _tool(status="",duration_ms=None,**_):
+    with _lock:
+        _counts["tool_events"]+=1
+        if status in ("error","failed","failure"):_counts["tool_errors"]+=1
+        elif status not in ("ok","completed","success"):_counts["tool_unknown"]+=1
+        ms=_latency(duration_ms,1)
+        if ms is not None:_tool_ms.append(ms)
+def _quantiles(q):
+    s=sorted(q)
+    return dict(samples=len(s),p50_ms=s[math.ceil(.5*len(s))-1] if s else None,
+        p95_ms=s[math.ceil(.95*len(s))-1] if s else None)
+def _summary(raw_args=""):
+    with _lock:
+        return json.dumps(dict(_counts,api_latency=_quantiles(_api_ms),tool_latency=_quantiles(_tool_ms),
+            scope="process_only",reported_usage_only=True,billing="not_measured",budget_enforcement=False),sort_keys=True)
+def register(ctx):
+    ctx.register_hook("post_api_request",_api)
+    ctx.register_hook("api_request_error",_error)
+    ctx.register_hook("post_tool_call",_tool)
+    ctx.register_command("msw-telemetry",_summary,description="Local aggregate usage, latency and errors.",args_hint="")
+'''
+OBS_SPECS=[
+    dict(name="hermes-trace",revision="787d0d920793ca8c84956199aefc0d6ee80400ed",version="0.1.0+msw.1",
+        pins={"plugin.yaml":"a7967c64bd611b4d3e43be014fd5949fe139fded","__init__.py":"dacef57ba4761aa37a44af41b4cc51d7fe02499f","tracer.py":"8c3be83c50dd2031155058f54b29b191a343628f"},
+        license=TRACE_LICENSE,license_pin="e506697a63723923ed9a972807cb420e29329bc3",code=TRACE_ENTRY,keep=["tracer.py"],
+        command="msw-trace",hooks=["pre_llm_call","post_llm_call","pre_api_request","post_api_request","api_request_error","pre_tool_call","post_tool_call","on_session_finalize","on_session_reset"],mode="redacted_memory_graph"),
+    dict(name="hermes-telemetry",revision="ce308e32a4a35257b686c613bfff998ca43edee5",version="0.10.0+msw.1",
+        pins={"plugin.yaml":"9d55acf402d03f2d0783683a8499ff3522586ff8","__init__.py":"c36c9abb3e565708790e04e32e7f8e873fbca051"},
+        license=TELEM_LICENSE,license_pin="50bb5d65df988d759ac795fc8daec36e7781358f",code=TELEM_ENTRY,keep=[],
+        command="msw-telemetry",hooks=["post_api_request","api_request_error","post_tool_call"],mode="local_observe_only"),
+]
+OBS_FIXTURE=r'''import importlib.util,json,os,sys
+from pathlib import Path
+src=Path(sys.argv[1]);name=sys.argv[2]
+def deny(event,args):
+    if event.startswith(("socket.","subprocess.","sqlite3.")) or event in ("os.system","os.fork","os.posix_spawn","os.exec","os.rename","os.remove","os.mkdir"):
+        raise PermissionError("offline_fixture")
+    if event=="open" and len(args)>2 and isinstance(args[2],int) and args[2]&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND):
+        raise PermissionError("no_write")
+sys.addaudithook(deny)
+spec=importlib.util.spec_from_file_location("obs_fixture",src/"__init__.py",submodule_search_locations=[str(src)])
+m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=m;spec.loader.exec_module(m)
+class C:
+    def __init__(self):self.h={};self.c={}
+    def register_hook(self,n,f):self.h[n]=f
+    def register_command(self,n,f,**kw):self.c[n]=f
+c=C();m.register(c)
+if name=="hermes-trace":
+    assert len(c.h)==9 and set(c.c)=={"msw-trace"}
+    v=dict(session_id="PRIVATE_FIXTURE",user_message="PRIVATE_FIXTURE",args={"secret":"PRIVATE_FIXTURE"})
+    c.h["pre_llm_call"](**v);c.h["pre_api_request"](**v);c.h["api_request_error"](**v)
+    c.h["pre_tool_call"](**v,tool_call_id="PRIVATE_CALL")
+    c.h["post_tool_call"](**v,tool_call_id="PRIVATE_CALL",status="success")
+    c.h["post_llm_call"](**v,assistant_response="PRIVATE_FIXTURE")
+    out=c.c["msw-trace"]();d=json.loads(out)
+    assert [d[k] for k in ("turns","llm_calls","tool_calls","errors","active_graphs")]==[1,1,1,1,1]
+    assert "PRIVATE_" not in out
+    assert "PRIVATE_" not in str([g.to_dict() for g in m._graphs.values()])
+    c.h["on_session_finalize"](**v,completed=True)
+    d=json.loads(c.c["msw-trace"]())
+    assert d["active_graphs"]==0 and d["llm_calls"]==1 and d["errors"]==1
+else:
+    assert len(c.h)==3 and set(c.c)=={"msw-telemetry"}
+    c.h["post_api_request"](usage={"input_tokens":20,"output_tokens":5},api_duration=.2,session_id="PRIVATE_FIXTURE")
+    c.h["post_api_request"](usage=None,api_duration=.8)
+    c.h["api_request_error"](error={"message":"PRIVATE_FIXTURE"})
+    c.h["post_tool_call"](status="error",duration_ms=80,result="PRIVATE_FIXTURE")
+    c.h["post_tool_call"](status="unknown",duration_ms=20)
+    out=c.c["msw-telemetry"]();d=json.loads(out)
+    assert [d[k] for k in ("api_completed","api_errors","tool_events","tool_errors","tool_unknown","input_tokens","output_tokens","usage_missing")]==[2,1,2,1,1,20,5,1]
+    assert d["api_latency"]=={"samples":2,"p50_ms":200,"p95_ms":800}
+    assert d["tool_latency"]["p95_ms"]==80 and "PRIVATE_" not in out
+    assert d["billing"]=="not_measured" and d["budget_enforcement"] is False
+print("MSWOBS_FIXTURE_OK")
+'''
+def obs_note(event,**details):
+    print("MSWOBS",event,json.dumps(details,sort_keys=True,separators=(",",":"))[:900],flush=True)
+
+def _admit_observer(spec):
+    import copy
+    from hermes_yaml import safe_load,roundtrip_yaml
+    from tools.plugin_guard import scan_plugin,PLUGIN_SCANNER_VERSION
+    from pm.plugins_state import read_home_selection
+    name=spec["name"];plugins=HOME/"plugins";config=HOME/"config.yaml";metadata=plugins/".install-metadata.json";dest=plugins/name
+    receipt_path=OBS_STATE/(name+".json")
+    if receipt_path.exists():return obs_note("DONE",name=name,reason="existing_receipt")
+    original=safe_bytes(config);metaraw=safe_bytes(metadata)
+    initial=safe_load(original);plugs=initial["plugins"];meta=json.loads(metaraw.decode("utf-8-sig"))
+    def hold(reason,**kw):return obs_note("HOLD",name=name,reason=reason,**kw)
+    if re.search(rb"(?im)^\s*scan_on_install:\s*(false|no|off|0)\b",original):return hold("scanner_disabled")
+    enabled=list(plugs.get("enabled") or []);entries=plugs.get("entries") or {}
+    if name in enabled or name in entries or name in meta or name in (plugs.get("disabled") or []) or name in (plugs.get("disabled_by_update") or []) or os.path.lexists(dest):return hold("existing_or_owner_setting")
+    for other in plugins.iterdir():
+        if not pdir(other):continue
+        for mp in (other/"plugin.yaml",other/"plugin.json"):
+            if not mp.is_file():continue
+            manifest=safe_load(safe_bytes(mp))
+            if isinstance(manifest,dict) and (manifest.get("name")==name or any(spec["command"] in (manifest.get(k) or []) for k in ("commands","provides_commands"))):return hold("manifest_collision")
+    src=ATLAS/"profiles"/"atlas"/"plugins"/name
+    if not pdir(src):return hold("source_missing")
+    records=[json.loads(line) for line in safe_bytes(ATLAS/"receipts.jsonl").decode().splitlines() if line.strip()]
+    if not any(x.get("plugin")==name and x.get("status")=="VERIFIED" and x.get("revision")==spec["revision"] for x in records):return hold("receipt_mismatch")
+    rec=json.loads(safe_bytes(src.parent/".install-metadata.json").decode("utf-8-sig")).get(name,{})
+    if rec.get("revision")!=spec["revision"] or rec.get("pinned") is not True or rec.get("allow_removed"):return hold("source_pin_mismatch")
+    inputs={}
+    for filename,pin in spec["pins"].items():
+        p=src/filename
+        if p.resolve()!=p:return hold("source_path",file=filename)
+        data=safe_bytes(p)
+        if inbox_blob(data)!=pin:return hold("blob_mismatch",file=filename)
+        inputs[filename]=data
+    license_bytes=spec["license"].encode()
+    if inbox_blob(license_bytes)!=spec["license_pin"]:return hold("license_pin")
+    upstream=scan_plugin(src)
+    if upstream.verdict!="safe":return hold("upstream_scanner_"+upstream.verdict)
+    manifest=safe_load(inputs["plugin.yaml"])
+    if manifest.get("name")!=name or str(manifest.get("version"))!=spec["version"].split("+")[0]:return hold("manifest")
+    # Keep only verified runtime code required by the reduced implementation.
+    new_manifest=dict(name=name,version=spec["version"],kind="standalone",license="MIT",
+        description="MSW "+spec["mode"]+"; no external calls or captured conversation content.",
+        provides_tools=[],provides_hooks=spec["hooks"],commands=[spec["command"]])
+    work=Path(tempfile.mkdtemp(prefix=name+"-",dir=OBS_STATE));stage=work/name;stage.mkdir(mode=0o700)
+    (stage/"plugin.yaml").write_text(json.dumps(new_manifest,indent=2)+"\n")
+    (stage/"__init__.py").write_text(spec["code"])
+    (stage/"LICENSE").write_bytes(license_bytes)
+    for f in spec["keep"]:(stage/f).write_bytes(inputs[f])
+    for f in stage.glob("*.py"):compile(f.read_bytes(),f.name,"exec")
+    local=scan_plugin(stage)
+    if local.verdict!="safe":return hold("local_scanner_"+local.verdict)
+    stagehash=digest_folder(stage);localrec=dict(rec)
+    localrec.update(msw_local_variant=spec["mode"],msw_upstream_revision=spec["revision"],msw_tree_sha256=stagehash)
+    loaded,why,count=test(name,stage,localrec)
+    if not loaded or count<len(spec["hooks"])+1:return hold("isolated_registration",registered=count,detail=str(why)[:120])
+    env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(work),HERMES_HOME=str(work),PYTHONDONTWRITEBYTECODE="1",PYTHONNOUSERSITE="1",HERMES_ENABLE_PROJECT_PLUGINS="0",NO_COLOR="1",LANG="C.UTF-8")
+    probe=subprocess.run([str(VENV),"-I","-B","-u","-c",OBS_FIXTURE,str(stage),name],cwd=work,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=27)
+    if probe.returncode!=0 or b"MSWOBS_FIXTURE_OK" not in probe.stdout:return hold("offline_fixture",returncode=probe.returncode)
+    if digest_folder(stage)!=stagehash or config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):return hold("concurrent_change")
+    target=roundtrip_yaml().load(original.decode("utf-8-sig"));expected=copy.deepcopy(initial)
+    for obj in (target,expected):
+        obj["plugins"]["enabled"]=enabled+[name]
+        if obj["plugins"].get("entries") is None:obj["plugins"]["entries"]={}
+        obj["plugins"]["entries"][name]={"granted_capabilities":[],"allow_tool_override":False}
+    buf=io.StringIO();roundtrip_yaml().dump(target,buf);new=buf.getvalue().encode()
+    if safe_load(new)!=expected:return hold("config_roundtrip")
+    new_meta=dict(meta);new_meta[name]=localrec;new_meta_bytes=json.dumps(new_meta,ensure_ascii=False,sort_keys=True).encode()
+    (work/"config.before").write_bytes(original);(work/"metadata.before").write_bytes(metaraw)
+    obs_note("TEST_PASS",name=name,source_files=len(inputs),registered=count,fixture=spec["mode"],scanner=PLUGIN_SCANNER_VERSION)
+    installed=False
+    try:
+        if config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):raise ValueError("concurrent_change")
+        os.rename(stage,dest);installed=True
+        atomic(metadata,new_meta_bytes,metaraw);atomic(config,new,original)
+        selection=read_home_selection(HOME).get("plugins",{})
+        if name not in (selection.get("enabled") or []) or safe_load(config.read_bytes())!=expected or json.loads(metadata.read_text())!=new_meta or digest_folder(dest)!=stagehash:raise ValueError("readback")
+        receipt=dict(name=name,version=spec["version"],state="configured_enabled",upstream_revision=spec["revision"],tree_sha256=stagehash,registered=count,mode=spec["mode"],readback="OK")
+        with receipt_path.open("x") as f:json.dump(receipt,f,sort_keys=True)
+    except Exception as exc:
+        try:
+            if config.read_bytes()==new:atomic(config,original,new)
+            if config.read_bytes()==original and metadata.read_bytes()==new_meta_bytes:atomic(metadata,metaraw,new_meta_bytes)
+            if installed and config.read_bytes()==original and metadata.read_bytes()==metaraw and digest_folder(dest)==stagehash:os.rename(dest,work/("rolled_back_"+name))
+            obs_note("ROLLBACK",name=name,reason=type(exc).__name__,config_restored=config.read_bytes()==original,metadata_restored=metadata.read_bytes()==metaraw)
+        except Exception as e:hold("rollback_requires_review",detail=type(e).__name__)
+        return
+    obs_note("PRODUCTION_ENABLED",name=name,version=spec["version"],registered=count,readback="OK",mode=spec["mode"],other_settings_preserved=True)
+
+def activate_observability_batch():
+    if os.getenv("RENDER_SERVICE_ID")!=SERVICE:return
+    os.umask(0o077)
+    if not pdir(HOME) or not pdir(BASE) or not VENV.is_file():return obs_note("HOLD",reason="paths")
+    OBS_STATE.mkdir(mode=0o700,exist_ok=True)
+    if not pdir(OBS_STATE) or OBS_STATE.stat().st_uid!=os.geteuid() or OBS_STATE.stat().st_mode&0o077:return obs_note("HOLD",reason="state_path")
+    with os.fdopen(os.open(OBS_STATE/"lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600),"w") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        for spec in OBS_SPECS:
+            try:_admit_observer(spec)
+            except Exception as e:obs_note("STOP",name=spec["name"],reason=type(e).__name__)
+
+if __name__=="__main__":
+    try:activate_observability_batch()
+    except Exception as exc:obs_note("STOP",reason=type(exc).__name__)
