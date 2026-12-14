@@ -121,12 +121,15 @@ export function routeSkill(query, catalog, {limit = 5} = {}) {
     return {matched:false,needsReview:true,domain:'other',queryTerms:[],matches:[],status:'INVALID_INPUT'};
   }
   const q = tokens(query), scope = profile(q);
-  // A submitted estimate is not a request to create a new quote. Use the
-  // explicit review cue and a received/existing document cue together.
+  // Explicit estimate review is distinct from preparing a new quote even
+  // without "otrzymany". A creation imperative wins only without an
+  // existing-document cue. Ambiguous results remain advisory.
   const normalizedQuery = normalise(query);
+  const reviewCue = /\b(?:sprawdz|zweryfikuj|przejrzyj|skontroluj|ocen|review|verify|audit|check)\b/.test(normalizedQuery);
+  const existingCue = /\b(?:przyslal|przyslala|przeslal|przeslala|otrzymalem|otrzymalam|otrzymalismy|otrzymany|gotowy|istniejacy|received|existing|submitted)\b/.test(normalizedQuery);
+  const creationCue = /\b(?:przygotuj|stworz|opracuj|wygeneruj|wylicz|oblicz|create|generate|draft|prepare)\b/.test(normalizedQuery);
   const existingEstimateReview = scope === 'estimate' && q.has('estimate') &&
-    /\b(?:sprawdz|zweryfikuj|przejrzyj|skontroluj|ocen|review|verify|audit|check)\b/.test(normalizedQuery) &&
-    /\b(?:przyslal|przyslala|przeslal|przeslala|otrzymalem|otrzymalam|otrzymalismy|otrzymany|gotowy|istniejacy|received|existing|submitted)\b/.test(normalizedQuery);
+    reviewCue && (existingCue || !creationCue);
   if (!q.size) return {matched:false,needsReview:true,domain:scope,queryTerms:[],matches:[],status:'NO_TERMS'};
   const found = [], seen = new Set();
   for (const raw of catalog) {
