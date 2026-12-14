@@ -6,12 +6,18 @@ on:
     paths:
       - 'msw-autonomous-engine/msw_engine/hermes_business_policy.py'
       - 'msw-autonomous-engine/msw_engine/tasks.py'
+      - 'msw-autonomous-engine/msw_engine/hermes_policy_probe.py'
+      - 'msw-autonomous-engine/msw_engine/__main__.py'
+      - 'msw-autonomous-engine/skills/msw-contractor-operator/SKILL.md'
       - 'msw-autonomous-engine/tests/test_hermes_business_policy.py'
       - '.github/workflows/msw-hermes-operator-acceptance.yml'
   pull_request:
     paths:
       - 'msw-autonomous-engine/msw_engine/hermes_business_policy.py'
       - 'msw-autonomous-engine/msw_engine/tasks.py'
+      - 'msw-autonomous-engine/msw_engine/hermes_policy_probe.py'
+      - 'msw-autonomous-engine/msw_engine/__main__.py'
+      - 'msw-autonomous-engine/skills/msw-contractor-operator/SKILL.md'
       - 'msw-autonomous-engine/tests/test_hermes_business_policy.py'
       - '.github/workflows/msw-hermes-operator-acceptance.yml'
   workflow_dispatch:
@@ -42,7 +48,7 @@ jobs:
           PYTHONPATH: .
         run: |
           python3 --version
-          python3 -m py_compile msw_engine/hermes_business_policy.py msw_engine/tasks.py
+          python3 -m py_compile msw_engine/hermes_business_policy.py msw_engine/hermes_policy_probe.py msw_engine/tasks.py msw_engine/__main__.py
           python3 -m unittest discover -s tests -p test_hermes_business_policy.py -v
       - name: Verify the handler is opt-in and side-effect-free
         working-directory: msw-autonomous-engine
