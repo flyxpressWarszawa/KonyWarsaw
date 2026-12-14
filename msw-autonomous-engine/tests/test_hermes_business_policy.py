@@ -177,6 +177,13 @@ class PolicyRuntimeSmokeTests(unittest.TestCase):
         with patch.dict(os.environ, {"MSW_HERMES_POLICY_ENABLED": "0"}):
             self.assertEqual(run()["state"], "disabled")
 
+    def test_startup_receipt_uses_safe_keyword(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1]
+        text = (root / "msw_engine" / "__main__.py").read_text()
+        self.assertIn('startup_event("hermes_policy_probe_readback", probe=policy_receipt)', text)
+        self.assertNotIn('startup_event("hermes_policy_probe_readback", **policy_receipt)', text)
+
     def test_feature_flag_on_no_external_actions(self):
         import os
         from unittest.mock import patch
