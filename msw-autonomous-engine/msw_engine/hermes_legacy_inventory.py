@@ -1,0 +1,104 @@
+"""Read-only inventory of every installed Hermes user plugin, including isolated Atlas profiles."""
+import fcntl
+import json
+import os
+import re
+import subprocess
+from collections import Counter
+from pathlib import Path
+
+BASE=Path("/var/data/msw-hermes")
+HOME=BASE/"home"
+ATLAS=BASE/"atlas-20261214-a2"
+STATE=BASE/"msw-legacy-inventory-20261214-r1"
+PY=BASE/"envs/v0.23.0-2bd378ed1b8d/bin/python"
+
+def info(what, data):
+    if not isinstance(data,str):
+        data=json.dumps(data,ensure_ascii=False,sort_keys=True,separators=(",",":"))
+    print("MSWLEGACYINV",what,data[:6000],flush=True)
+
+def realdir(p):
+    return p.is_dir() and not p.is_symlink() and p.resolve()==p
+
+def rows(profile):
+    root=profile/"plugins"
+    if not realdir(root): return []
+    meta={}
+    mp=root/".install-metadata.json"
+    if mp.is_file() and not mp.is_symlink() and mp.stat().st_size<2000000:
+        try: meta=json.loads(mp.read_text(encoding="utf-8-sig"))
+        except (ValueError,OSError): pass
+    out=[]
+    for d in sorted(root.iterdir()):
+        if not realdir(d) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}",d.name):
+            continue
+        manifest=next((x for x in (d/"plugin.yaml",d/"plugin.json") if x.is_file() and not x.is_symlink()),None)
+        if manifest is None: continue
+        rec=meta.get(d.name,{})
+        if not isinstance(rec,dict): rec={}
+        out.append({"name":d.name,"profile":profile.name,"manifest":manifest.name,
+                    "pinned":rec.get("pinned") is True,"revision":str(rec.get("revision") or "")[:40],
+                    "allow_removed":rec.get("allow_removed") is True})
+    return out
+
+def main():
+    if os.getenv("RENDER_SERVICE_ID")!="srv-dbltdb9srm7s73ec0v00": return
+    os.umask(0o077)
+    if not realdir(BASE) or not realdir(HOME) or not PY.is_file():
+        info("STOP","paths");return
+    STATE.mkdir(mode=0o700,exist_ok=True)
+    fd=os.open(STATE/"lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    fcntl.flock(fd,fcntl.LOCK_EX)
+    script=("import json;from pathlib import Path;from hermes_yaml import safe_load;"
+            "p=safe_load(Path('/var/data/msw-hermes/home/config.yaml').read_bytes())['plugins'];"
+            "print(json.dumps({k:p.get(k,[]) for k in ('enabled','disabled','disabled_by_update')}))")
+    env={"PATH":"/usr/local/bin:/usr/bin:/bin","HOME":str(HOME),"HERMES_HOME":str(HOME),"LANG":"C.UTF-8"}
+    result=subprocess.run([str(PY),"-I","-B","-c",script],cwd=STATE,env=env,
+                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=30)
+    if result.returncode:
+        info("STOP","config_parse");return
+    config=json.loads(result.stdout)
+    enabled=set(config.get("enabled") or [])
+    disabled=set(config.get("disabled") or [])
+    quarantine=set(config.get("disabled_by_update") or [])
+    live=rows(HOME)
+    main_names={x["name"] for x in live}
+    profiles=ATLAS/"profiles"
+    staged=[]
+    by_profile={}
+    if realdir(profiles):
+        for p in sorted(profiles.iterdir()):
+            if realdir(p):
+                found=rows(p)
+                by_profile[p.name]=len(found)
+                staged.extend(found)
+    receipt={}
+    rr=ATLAS/"receipts.jsonl"
+    if rr.is_file() and not rr.is_symlink():
+        for line in rr.open(encoding="utf-8"):
+            try: rec=json.loads(line)
+            except ValueError: continue
+            if isinstance(rec.get("plugin"),str):
+                receipt[rec["plugin"]]={"status":rec.get("status"),"profile":rec.get("profile"),"source":rec.get("source")}
+    for row in staged:
+        row["receipt"]=receipt.get(row["name"],{}).get("status","UNRECORDED")
+        row["already_live"]=row["name"] in main_names
+    report={"schema":"msw.hermes.legacy-inventory.v1",
+            "main_installed":len(main_names),"main_enabled":sorted(main_names&enabled),
+            "main_disabled":sorted(main_names&disabled),"main_inactive":sorted(main_names-enabled-disabled),
+            "main_names":sorted(main_names),"quarantined":sorted(quarantine),
+            "atlas_profiles":by_profile,"atlas_items":staged,"atlas_receipts":len(receipt),
+            "atlas_receipt_statuses":dict(Counter(v["status"] for v in receipt.values())),
+            "staged_unmerged":len({x["name"] for x in staged if not x["already_live"]})}
+    with (STATE/"results.json").open("w",encoding="utf-8") as f:
+        json.dump(report,f,ensure_ascii=False,sort_keys=True)
+    info("COUNTS",{k:report[k] for k in ("main_installed","staged_unmerged","atlas_profiles","atlas_receipts","atlas_receipt_statuses")})
+    info("INACTIVE_MAIN",report["main_inactive"])
+    info("STAGED_NAMES",sorted({x["name"] for x in staged if not x["already_live"]}))
+    info("QUARANTINED",report["quarantined"])
+    info("RECEIPT","OK")
+
+if __name__=="__main__":
+    try: main()
+    except Exception as exc: info("ERROR",type(exc).__name__)
