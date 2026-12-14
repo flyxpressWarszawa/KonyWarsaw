@@ -3200,6 +3200,21 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
         print("MSWAUM_DRIVER HOLD",type(_aum_exc).__name__,flush=True)
 
 
+# Stage the official 0.23.4 candidate on the existing disk, separately from
+# the running 0.23.0. No production config/DB mutation or runtime cutover.
+if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
+    try:
+        _upgrade=Path(__file__).with_name("msw_hermes_0234_upgrade_stage.py")
+        if _upgrade.is_file() and not _upgrade.is_symlink() and inbox_blob(safe_bytes(_upgrade,limit=35000))=="9d328d7acbe45b4e2875c363bfa3c6a59e7b2fca":
+            _upgrade_env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(BASE),LANG="C.UTF-8",PYTHONNOUSERSITE="1",PYTHONDONTWRITEBYTECODE="1",HERMES_ENABLE_PROJECT_PLUGINS="0",RENDER_SERVICE_ID=SERVICE)
+            _upgrade_run=subprocess.run([sys.executable,"-I","-B","-u",str(_upgrade)],env=_upgrade_env,stdin=subprocess.DEVNULL,timeout=700,check=False)
+            print("MSWHERMES0234_DRIVER",json.dumps({"exit":_upgrade_run.returncode}),flush=True)
+        else:
+            print("MSWHERMES0234_DRIVER HOLD source_guard",flush=True)
+    except Exception as _upgrade_exc:
+        print("MSWHERMES0234_DRIVER HOLD",type(_upgrade_exc).__name__,flush=True)
+
+
 # Static staging of version-blocked Atlas source trees against the pinned
 # official 0.23.4 plugin API. No upstream code execution or engine switch.
 if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
