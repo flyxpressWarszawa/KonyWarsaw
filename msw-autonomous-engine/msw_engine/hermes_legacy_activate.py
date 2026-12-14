@@ -3215,6 +3215,21 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
         print("MSWHERMES0234_DRIVER HOLD",type(_upgrade_exc).__name__,flush=True)
 
 
+# Stage existing native-session adapters for the verified Hermes candidate.
+# No modification to the active supervisor, config, provider, DB or queue.
+if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
+    try:
+        _adapter_stage=Path(__file__).with_name("msw_hermes_0234_adapter_stage.py")
+        if _adapter_stage.is_file() and not _adapter_stage.is_symlink() and inbox_blob(safe_bytes(_adapter_stage,limit=35000))=="fb800c9d8bd8dcd7c38ca70a87c9acd96df93ed5":
+            _adapter_env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(BASE),LANG="C.UTF-8",PYTHONNOUSERSITE="1",PYTHONDONTWRITEBYTECODE="1",HERMES_ENABLE_PROJECT_PLUGINS="0",RENDER_SERVICE_ID=SERVICE)
+            _adapter_run=subprocess.run([sys.executable,"-I","-B","-u",str(_adapter_stage)],env=_adapter_env,stdin=subprocess.DEVNULL,timeout=400,check=False)
+            print("MSWHERMES0234ADAPTER_DRIVER",json.dumps({"exit":_adapter_run.returncode}),flush=True)
+        else:
+            print("MSWHERMES0234ADAPTER_DRIVER HOLD source_guard",flush=True)
+    except Exception as _adapter_exc:
+        print("MSWHERMES0234ADAPTER_DRIVER HOLD",type(_adapter_exc).__name__,flush=True)
+
+
 # Static staging of version-blocked Atlas source trees against the pinned
 # official 0.23.4 plugin API. No upstream code execution or engine switch.
 if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
