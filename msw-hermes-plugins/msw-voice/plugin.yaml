@@ -1,3 +1,7 @@
 name: msw-voice
-version: "0.1.0"
-description: MSW private faster-whisper synthetic-only voice pilot (no customer audio)
+version: "0.1.1"
+kind: standalone
+description: "MSW private faster-whisper synthetic-only voice pilot; no customer audio"
+provides_tools:
+  - msw_voice_health
+  - msw_voice_transcribe_synthetic
