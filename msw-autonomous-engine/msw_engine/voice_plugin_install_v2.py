@@ -317,7 +317,7 @@ def main() -> None:
                            for f,blob in expected.items())
             if not matching(PIN):
                 old = {
-                    "plugin.yaml":"96d6e8397e66595255aefe3bdb9c8da",
+                    "plugin.yaml":"96d6e8397e66595255aefe3b4dcb19c48739b9a6",
                     "__init__.py":"c3d137c68194a4571dcb25d68ce3a225e26837f7",
                     "voice.py":"f0c4e6400061adcf739825811a7aaf64ba55dabb",
                     "README.md":"0f606e3c57657f748d68803f4db864e217b01c48",
