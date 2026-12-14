@@ -30,7 +30,10 @@ const WORDS = new Map(Object.entries({
   zgloszenie: 'intake', zgloszenia: 'intake', intake: 'intake',
   spawacz: 'welding', spawanie: 'welding', spawalnicza: 'welding',
   spawalniczy: 'welding', welding: 'welding', weld: 'welding',
-  brama: 'gate', bramy: 'gate', bram: 'gate', gate: 'gate', gates: 'gate',
+  spaw: 'welding', spawu: 'welding', spawy: 'welding', spawow: 'welding',
+  spoina: 'welding', spoiny: 'welding', spoinie: 'welding', spawania: 'welding',
+  brama: 'gate', bramy: 'gate', bram: 'gate', bramie: 'gate', brame: 'gate', gate: 'gate', gates: 'gate',
+  furtka: 'gate', furtki: 'gate', furtke: 'gate', furtce: 'gate',
   auto: 'automotive', auta: 'automotive', samochod: 'automotive',
   samochodu: 'automotive', samochodowy: 'automotive', samochodowa: 'automotive',
   automotive: 'automotive', vehicle: 'automotive', car: 'automotive',
@@ -46,8 +49,12 @@ const STOP = new Set('i a do z ze w na pod dla oraz ze sie by u od co czy jak go
 
 function tokens(text) {
   const out = new Set();
-  for (const word of normalise(text).split(' ')) {
+  const normalized = normalise(text);
+  const siteContext = /\b(?:witryna|witryny|witryn|witryne|strona|strony|stron|seo|gsc|sitemap|indexing|indeksowanie|google|console)\b/.test(normalized);
+  for (const word of normalized.split(' ')) {
     if (word.length < 2 || STOP.has(word)) continue;
+    // A generic map is not a sitemap. Require website/search context for PL map words.
+    if ((word === 'mapa' || word === 'mapy') && !siteContext) { out.add('map'); continue; }
     out.add(WORDS.get(word) || word);
   }
   return out;
@@ -65,7 +72,7 @@ function profile(set) {
   if (set.has('form') || set.has('intake')) return 'form';
   if (set.has('sitemap') || set.has('gsc')) return 'seo';
   if (set.has('estimate') || set.has('scope')) return 'estimate';
-  const counts = Object.entries(PROFILES).map(([name, keys]) => [name, [...keys].filter(v => set.has(v)).length]);
+  const counts = Object.entries(PROFILES).map(([name, keys]) => [name, name === 'welding' && !set.has('welding') ? 0 : [...keys].filter(v => set.has(v)).length]);
   counts.sort((a, b) => b[1] - a[1]);
   return counts[0][1] > 0 ? counts[0][0] : 'other';
 }
@@ -126,6 +133,14 @@ export function routeSkill(query, catalog, {limit = 5} = {}) {
     if (scope === 'welding' && !t.has('welding')) continue;
     if (scope === 'estimate' && !q.has('automotive') && t.has('automotive')) continue;
     if (scope === 'estimate' && !q.has('email') && t.has('email')) continue;
+    // Explicit intent requires a domain signal, not only a shared generic word.
+    if (scope === 'estimate' && q.has('estimate') && !t.has('estimate')) continue;
+    if (scope === 'form' && q.has('form') && !t.has('form')) continue;
+    if (scope === 'form' && !q.has('automotive') && t.has('automotive')) continue;
+    if (scope === 'form' && q.has('form') && q.has('repair') &&
+        !['handling','validation','error','photo','upload','crm','intake'].some(term => t.has(term))) continue;
+    if (scope === 'seo' && q.has('sitemap') && (!t.has('sitemap') ||
+        !['seo','gsc','indexing','google','console'].some(term => t.has(term)))) continue;
     let score = 0;
     for (const token of q) if (t.has(token)) score += ['estimate','sitemap','welding','form','intake','scope'].includes(token) ? 4 : 2;
     if (scope === 'estimate' && t.has('estimate') && t.has('scope')) score += 3;
@@ -137,6 +152,7 @@ export function routeSkill(query, catalog, {limit = 5} = {}) {
     if (scope === 'form' && q.has('repair') && t.has('form')) {
       if (t.has('handling') || t.has('validation') || t.has('error')) score += 8;
       if (t.has('cro') && !q.has('cro')) score -= 5;
+      if (t.has('laravel') && !q.has('laravel')) score -= 3;
     }
     if (scope === 'seo' && t.has('sitemap') && (t.has('seo') || t.has('gsc'))) score += 4;
     if (scope === 'welding' && t.has('welding') && (t.has('estimate') || t.has('gate'))) score += 6;
@@ -157,6 +173,10 @@ export function routeSkill(query, catalog, {limit = 5} = {}) {
     if (names.has(item.slug)) return false;
     names.add(item.slug); return true;
   }).slice(0,limit).map(({slug, ...item}) => item);
+  // A local reference hint is advisory only. It never names an executable tool,
+  // changes NO_MATCH into a match, or authorizes a fallback call.
+  const fallbackHint = !matches.length && scope === 'welding' && q.has('welding') && q.has('gate')
+    ? {kind:'LOCAL_WELDING_GUIDANCE_REVIEW',exactMatch:false,reviewRequired:true,actionsExecuted:false} : null;
   return {matched:matches.length>0,needsReview:true,domain:scope,queryTerms:[...q],matches,
-    status:matches.length?'CANDIDATES_ONLY':'NO_MATCH'};
+    ...(fallbackHint ? {fallbackHint} : {}),status:matches.length?'CANDIDATES_ONLY':'NO_MATCH'};
 }

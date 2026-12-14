@@ -115,3 +115,53 @@ test('scope review outranks generic buyer discovery in name/title-only rows', ()
   assert.equal(r.matches[0].actionsExecuted,false);
   assert.equal(r.matches.some(x => ['repair-estimate-reviewer','quote-email'].includes(x.id)),false);
 });
+
+
+test('technical domain guards reject misleading metadata-only overlap', () => {
+  const unrelated = [
+    {name:'short-form-clipper',title:'Short form video clips'},
+    {name:'role-intake',title:'Define scope before recruitment'},
+    {name:'customer-journey-map',title:'Mapa doświadczeń klienta'},
+    {name:'body-paint-assistant',title:'Repair automotive body paint',repo:'example/automotive-skills'}
+  ];
+  assert.equal(routeSkill('napraw formularz ze zdjęciami i przekazaniem do bazy',unrelated).status,'NO_MATCH');
+  assert.equal(routeSkill('klient przysłał kosztorys, sprawdź zakres naprawy',unrelated).status,'NO_MATCH');
+  assert.equal(routeSkill('Google Search Console mapa witryny',unrelated).status,'NO_MATCH');
+});
+
+test('generic map is not confused with sitemap intent', () => {
+  assert.equal(routeSkill('mapa miasta',skills).status,'NO_MATCH');
+});
+
+test('general form validation outranks an unspecified framework', () => {
+  const items = [
+    {name:'framework-form-requests',title:'Walidacja formularzy i żądań w Laravel'},
+    {name:'general-form-handling',title:'Walidacja formularza, obsługa błędów'}
+  ];
+  assert.equal(routeSkill('napraw formularz ze zdjęciami i przekazaniem do bazy',items).matches[0].id,'general-form-handling');
+  assert.equal(routeSkill('napraw formularz Laravel',items).matches[0].id,'framework-form-requests');
+});
+
+test('weld noun forms use advisory local guidance only for a specialist gap', () => {
+  const withoutWelding = skills.filter(s=>s.id!=='welding-quote');
+  const r = routeSkill('naprawa spawu bramy',withoutWelding);
+  assert.equal(r.domain,'welding');
+  assert.equal(r.status,'NO_MATCH');
+  assert.equal(r.matched,false);
+  assert.equal(r.fallbackHint.kind,'LOCAL_WELDING_GUIDANCE_REVIEW');
+  assert.equal(r.fallbackHint.exactMatch,false);
+  assert.equal(r.fallbackHint.reviewRequired,true);
+  assert.equal(r.fallbackHint.actionsExecuted,false);
+});
+
+test('gate alone does not grant a welding fallback or select a welding procedure', () => {
+  const r = routeSkill('naprawa bramy',[]);
+  assert.equal(r.fallbackHint,undefined);
+  assert.notEqual(r.domain,'welding');
+});
+
+test('a real specialist candidate suppresses the fallback hint', () => {
+  const r = routeSkill('mobilny spawacz wycena naprawy bramy',skills);
+  assert.equal(r.matches[0].id,'welding-quote');
+  assert.equal(r.fallbackHint,undefined);
+});

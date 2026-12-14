@@ -35,3 +35,7 @@ Katalog to już zweryfikowane obiekty {id, title, description, domain, repo, sha
 Testy: cd msw-ai-technical-core && npm test. Wstępnie 9/9 testów nowego modułu przeszło lokalnie (fixture tylko sztuczne opisy).
 
 **Ważne:** zapis GitHub, lokalny test ani notatka w bazie wiedzy nie dowodzą, że Hermes załadował lub zastosował adapter w produkcji.
+
+## Dodatkowe zabezpieczenia trafności
+
+Router wymaga sygnału danej dziedziny w metadanych. Dla naprawy formularza preferuje walidację, obsługę błędów i przyjęcie zgłoszenia zamiast montażu klipu wideo, marketingu lub procedury z niezwiązanej branży; nie zakłada konkretnego frameworka. Zwykła mapa nie jest mapą witryny. Przy jawnym zapytaniu o spawanie bramy lub furtki i braku specjalistycznego wyniku `NO_MATCH` może zawierać wyłącznie wskazówkę `LOCAL_WELDING_GUIDANCE_REVIEW`, z `exactMatch=false`, `reviewRequired=true` oraz `actionsExecuted=false`. Nie wskazuje ona narzędzia do wykonania, nie zmienia statusu dopasowania ani nie wywołuje lokalnego katalogu. Powiązanie z istniejącą, autoryzowaną wiedzą lokalną wymaga przeglądu integracji. Testy są syntetyczne, bez prywatnych danych katalogu.
