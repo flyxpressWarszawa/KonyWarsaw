@@ -125,13 +125,15 @@ class BrowserAgent:
         page_query=re.search(r'\b(?:stron\w*|karcie|karte|page)\b',fold(prompt))
         control_query=re.search(r'\b(?:sterowan\w*|polaczen\w*|kontekstu)\b',fold(prompt))
         if precise:
-            choices=sorted({precise[0][0],'tab_snapshot','tab_list','tab_scroll','browser_control_status'})
-            if prompt.startswith('/tool '):
+            choices=sorted({precise[0][0],'tab_snapshot','tab_list','browser_control_status'})
+            if precise[0][0]=='tab_list':
+                choices=sorted(SAFE_DEFAULT|{'tab_screenshot','browser_context_journal','browser_event_log'})
+            if prompt.startswith('/tool ') or precise[0][0] in ('tab_type','tab_fill','tab_select'):
                 prompt=GUIDE[precise[0][0]]
             else:
                 prompt=re.sub(r'https?://\S+','[adres]',prompt)
-        elif re.search(r'(?i)(?:pokaż|pokaz|sprawdź|sprawdz|które|ktore|jakie|odczytaj|wypisz|widzi|wyświetl)',prompt):
-            choices=sorted(SAFE_DEFAULT|{'tab_screenshot','browser_context_journal','browser_event_log'})
+        elif (list_query or page_query or control_query or re.search(r'(?i)(?:pokaż|pokaz|sprawdź|sprawdz|które|ktore|jakie|odczytaj|wypisz|widzi|wyświetl)',prompt)) and not re.search(r'(?i)(?:zrzut|screenshot|zamknij|przewi[nń]|kliknij|wr[oó][cć]|otw[oó]rz|wstecz)',prompt):
+            choices=sorted(SAFE_DEFAULT)
         # Give the small central model worked examples in the same chat format.
         # Only public, fixed examples are used. They are not earlier user turns.
         examples={'tab_snapshot':'Co jest napisane na tej stronie?',
@@ -159,6 +161,7 @@ class BrowserAgent:
         try:
             result=await central.infer(messages)
         except Exception:
+            if precise and precise[0][0] in AUTO:return precise,'Polecenie bezpośrednie po braku odpowiedzi AI'
             raise Refusal('Nie uzyskałem decyzji Qwena. Możesz użyć polecenia bez prefiksu AI.')
         selected=set(BASE_ID.findall(result.lower()))
         if len(selected)!=1 or not selected.issubset(choices):
@@ -239,7 +242,9 @@ class BrowserAgent:
                 if not forced or text.startswith('/tool '):return 'Nie uruchomiłem narzędzia. '+str(exc)[:230]
                 plan=None
             unknown=not plan and LINKED.search(text) and re.search(r'(?i)^(?:hermes(?:ie)?[, ]+)?(?:sprawdź|sprawdz|ustal|pokaż|pokaz|odczytaj|wyświetl|wypisz|zobacz|jakie|kt[oó]re|co widzisz)\b',text)
-            if forced or unknown:
+            # Natural questions also use the classifier, with a checked fallback for the common reads.
+            read_question=plan and plan[0][0] in ('tab_snapshot','tab_list') and fold(text).startswith(('co ','jakie ','ktore '))
+            if forced or unknown or read_question:
                 if not plan and META.search(text):return 'Model nie ma dostępu wykonawczego do serwera, instalatora ani wysyłki. Nie uruchomiłem żadnego narzędzia.'
                 if not plan and not LINKED.search(text) and not BASE_ID.search(text):
                     return 'Podaj, co mam zrobić w przeglądarce. '+HELP

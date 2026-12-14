@@ -135,13 +135,21 @@ async def exercise(ctx):
         await send('AI: Odczytaj kartę')
         check(len(calls)==before+1 and calls[-1][1]=='tab_snapshot', 'model cannot change explicit intent')
         selection = 'tab_type {"ref":"@e1","text":"malicious"}'
-        await send('AI: Co widzisz na stronie?')
+        await send('AI: Sprawdź bieżącą stronę')
         selection = 'tab_list tab_snapshot'
-        await send('AI: Co widzisz na stronie?')
+        await send('AI: Sprawdź bieżącą stronę')
         check(len(calls)==before+1 and not subject.pending, 'invented arguments and multiple tools')
         selection = 'browser_control_status'
         await send('AI: Jak działa sterowanie?')
         check(len(calls)==before+2 and calls[-1][1]=='browser_control_status', 'safe AI selection')
+        selection='tab_screenshot'
+        await send('AI: Co widzisz na stronie?')
+        selection='browser_text_utility'
+        await send('Co jest napisane na tej stronie?')
+        check(len(calls)==before+4 and [x[1] for x in calls[-2:]]==['tab_snapshot','tab_snapshot'] and not subject.pending,'read question cannot change into a different operation')
+        selection='tab_list'
+        decision=await send('Jakie karty mam otwarte w przeglądarce?')
+        check(calls[-1][1]=='tab_list' and 'Wybór Qwena' in decision,'Polish question and model')
     check(model_calls and all(not any(v in m for v in (secret, 'PAGE_INJECTION_MARKER',
           'private-page-marker', 'HIDDEN_TOKEN')) for m in model_calls), 'private context stays local')
     print('Offline routing OK: session binding, cancellation, expiry, denials, injection and planner isolation')

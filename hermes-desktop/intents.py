@@ -96,6 +96,11 @@ def _command(raw):
 
     line = ' '.join(raw.lower().translate(_PL).split()).rstrip('!.')
     line = re.sub(r'^(?:prosze|please),? ', '', line)
+    readable=line.rstrip('?').strip()
+    if re.fullmatch(r'(?:(?:co (?:jest |zostalo |widac |widzisz )?(?:(?:napisane|napisano|wyswietlone|widoczne|sie znajduje) )?na (?:tej |aktualnej |biezacej |otwartej )?(?:stronie|karcie))|(?:(?:pokaz|podaj|przeczytaj|odczytaj|wyswietl)(?: mi)? (?:tresc|tekst|zawartosc)(?: z)? (?:tej |aktualnej |biezacej |podlaczonej )?(?:strony|karty)))',readable):
+        return ('tab_snapshot',{})
+    if re.fullmatch(r'(?:jakie|ktore) (?:mam |sa )?(?:otwarte )?karty(?: mam| sa)?(?: otwarte)?(?: w przegladarce)?',readable):
+        return ('tab_list',{})
     for name, pattern in _ALIAS.items():
         if re.fullmatch(pattern, line):
             return (name, {})
