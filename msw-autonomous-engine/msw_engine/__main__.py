@@ -76,6 +76,31 @@ def main() -> int:
         worker = Worker(client, directory, max_seconds=int(os.environ.get("MSW_MAX_JOB_SECONDS", "300")), memory_mb=int(os.environ.get("MSW_MAX_JOB_MEMORY_MB", "2048")))
         startup_event("worker_configuration_completed", once=args.once)
 
+        # Bounded maintenance of disposable local caches only. The worker's
+        # primary job queue is never blocked by filesystem inventory.
+        if not args.once and os.environ.get("RENDER_SERVICE_ID") == "srv-dbltdb9srm7s73ec0v00":
+            import threading
+
+            def _disk_housekeeping_task():
+                def _check_and_clean():
+                    from .disk_housekeeping import run_once
+                    return run_once()
+
+                result = optional_startup("disk_housekeeping", _check_and_clean)
+                if isinstance(result, dict):
+                    startup_event(
+                        "disk_housekeeping_readback",
+                        result=result.get("state"),
+                        deleted_cache_files=result.get("deleted_cache_files", 0),
+                        available_delta_bytes=result.get("available_delta_bytes", 0),
+                    )
+
+            threading.Thread(
+                target=_disk_housekeeping_task,
+                name="msw-disk-housekeeping",
+                daemon=True,
+            ).start()
+
         # Optional isolated COMBO child. Its startup must not prevent the signed queue worker from running.
         if not args.once:
             from .combo_factory import start as start_combo_factory
