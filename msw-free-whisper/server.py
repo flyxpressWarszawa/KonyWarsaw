@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 
 import numpy as np
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, HTMLResponse
 from faster_whisper import WhisperModel
 from faster_whisper.audio import decode_audio
 
@@ -50,6 +50,30 @@ async def lifespan(_app):
 
 app = FastAPI(title="MSW Whisper isolated voice pilot", docs_url=None, redoc_url=None,
               openapi_url=None, lifespan=lifespan)
+
+
+
+@app.get("/")
+def operator_status():
+    # Text suitable for Hermes' browser agent; intentionally no keys or model input.
+    ready = bool(_ready and _selftest)
+    phrase = "READY - SYNTHETIC INFERENCE PASS" if ready else "UNAVAILABLE"
+    body = (
+        "<!doctype html><html lang='pl'><head><meta charset='utf-8'>"
+        "<meta name='robots' content='noindex,nofollow'>"
+        "<title>MSW Whisper - stan</title></head><body>"
+        "<h1>MSW Whisper - status</h1><p>" + phrase + "</p>"
+        "<p>Model: faster-whisper Tiny. Tryb: bezplatny pilot, CPU, PL.</p>"
+        "<p>Wylacznie testy syntetyczne. Nagrania klientow niedozwolone."
+        " Nie jest to produkcyjny system calodobowy.</p>"
+        "<p>Test inferencji: " + ("PASS" if _selftest else "PENDING") + ".</p>"
+        "</body></html>"
+    )
+    return HTMLResponse(body, status_code=200 if ready else 503,
+                        headers={"Cache-Control": "no-store",
+                                 "X-Content-Type-Options": "nosniff",
+                                 "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+                                 "X-Robots-Tag": "noindex, nofollow"})
 
 
 @app.get("/health")
