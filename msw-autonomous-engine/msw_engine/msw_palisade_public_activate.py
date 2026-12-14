@@ -87,7 +87,14 @@ def main():
         if not isinstance(original,dict):return note("HOLD",reason="config")
         servers=original.get("mcp_servers") or {}
         if not isinstance(servers,dict):return note("HOLD",reason="server_config")
-        wanted={"url":URL,"trust":"untrusted","strict_redirect_headers":True,"timeout":30,"connect_timeout":15}
+        # Only the documented unauthenticated public-DNS methods are exposed.
+        # Explicitly disable model sampling, user input requests, prompts,
+        # resources and events so this endpoint cannot expand its own scope.
+        wanted={"url":URL,"trust":"untrusted","strict_redirect_headers":True,
+                "timeout":30,"connect_timeout":15,
+                "tools":{"include":["audit_domain","validate_spf_include"],"prompts":False,"resources":False},
+                "sampling":{"enabled":False},"elicitation":{"enabled":False},"events":False,
+                "supports_parallel_tool_calls":False}
         if (STATE/"receipt.json").exists():
             if servers.get(NAME)==wanted:return note("DONE",reason="verified_receipt")
             return note("HOLD",reason="config_drift")
