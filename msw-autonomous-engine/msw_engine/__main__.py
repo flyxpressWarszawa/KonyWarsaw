@@ -76,6 +76,14 @@ def main() -> int:
         worker = Worker(client, directory, max_seconds=int(os.environ.get("MSW_MAX_JOB_SECONDS", "300")), memory_mb=int(os.environ.get("MSW_MAX_JOB_MEMORY_MB", "2048")))
         startup_event("worker_configuration_completed", once=args.once)
 
+        # Operator v2 read-only production witness. It checks synthetic code-only
+        # facts; it does not touch customer data, Gmail, jobs, or payments.
+        if os.environ.get("MSW_HERMES_POLICY_ENABLED") == "1":
+            from .hermes_policy_probe import run as run_hermes_policy_probe
+            policy_receipt = optional_startup("hermes_policy_probe", run_hermes_policy_probe)
+            if policy_receipt is not None:
+                startup_event("hermes_policy_probe_readback", **policy_receipt)
+
         # Bounded maintenance of disposable local caches only. The worker's
         # primary job queue is never blocked by filesystem inventory.
         if not args.once:
