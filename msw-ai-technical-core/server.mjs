@@ -4,6 +4,12 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash,timingSafeEqual} from 'node:crypto';
 
+import {makeReader,route as skillRoute} from './claude-skills.mjs';
+
+const skills=makeReader(process.env.MSW_CLAUDE_PACK_B64, process.env.MSW_CLAUDE_PUBKEY);
+delete process.env.MSW_CLAUDE_PACK_B64;
+console.log(JSON.stringify({event:'msw_claude_skills_boot',...skills.status}));
+
 const DIR=path.dirname(fileURLToPath(import.meta.url));
 const DATA=path.join(DIR,'data');
 const families=JSON.parse(fs.readFileSync(path.join(DATA,'families.json'),'utf8'));
@@ -90,11 +96,12 @@ function page(){return fs.readFileSync(path.join(DIR,'index.html'),'utf8')}
 function serveStatic(res,file,type){res.writeHead(200,{'content-type':type,'cache-control':'public, max-age=300','x-content-type-options':'nosniff','x-robots-tag':'noindex, follow'});res.end(fs.readFileSync(path.join(DIR,file)))}
 const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url||'/', 'http://local');const p=url.pathname;
+ if(p===skillRoute)return skills.handle(req,res);
  if(req.method==='OPTIONS'){res.writeHead(204,{'access-control-allow-origin':'*','access-control-allow-methods':'GET, POST, OPTIONS','access-control-allow-headers':'Content-Type, X-MSW-Core-Key'});return res.end()}
  if(req.method==='GET'&&(p==='/'||p==='/msw-technical-university-360/'))return serveStatic(res,'index.html','text/html; charset=utf-8');
  if(req.method==='GET'&&p==='/app.js')return serveStatic(res,'app.js','text/javascript; charset=utf-8');
  if(req.method==='GET'&&p==='/style.css')return serveStatic(res,'style.css','text/css; charset=utf-8');
- if(req.method==='GET'&&(p==='/health'||p==='/api/status'))return json(res,200,{ok:true,version:'1.0.0',service:'MSW Technical Core 360',environment:'independent_render_node',counts:{families:families.length,specializations:spec.length,agent_profiles:agents.length,agents_running:0,lessons:lessons.length,labs:labs.length},lastResearch:research.checkedAt,lastLinksAudit:audit.checkedAt,research_persistent:false,model_training:false,hardware_qpu_connected:false,peer_messaging_persistent:false,wordpress_bridge:'public_read_only_when_available',links});
+ if(req.method==='GET'&&(p==='/health'||p==='/api/status'))return json(res,200,{ok:true,claude_skills:skills.status,version:'1.0.0',service:'MSW Technical Core 360',environment:'independent_render_node',counts:{families:families.length,specializations:spec.length,agent_profiles:agents.length,agents_running:0,lessons:lessons.length,labs:labs.length},lastResearch:research.checkedAt,lastLinksAudit:audit.checkedAt,research_persistent:false,model_training:false,hardware_qpu_connected:false,peer_messaging_persistent:false,wordpress_bridge:'public_read_only_when_available',links});
  if(req.method==='GET'&&p==='/api/families')return json(res,200,search(families,url.searchParams));
  if(req.method==='GET'&&p==='/api/specializations')return json(res,200,search(spec,url.searchParams));
  if(req.method==='GET'&&p==='/api/agents')return json(res,200,search(agents,url.searchParams));
