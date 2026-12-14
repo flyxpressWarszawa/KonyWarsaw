@@ -174,7 +174,16 @@ def main():
             if not re.fullmatch(r"[a-f0-9]{40}",h):return note("HOLD",reason="target_blob")
             if dest.exists():data=regular(dest,200000)
             else:
-                data=fetch("https://raw.githubusercontent.com/NousResearch/hermes-agent/"+TARGET+"/"+p,200000)
+                candidate=BASE/"upgrade-0.23.4-8fc037444731-r1/release"
+                candidate_file=candidate.joinpath(*rel.parts)
+                if candidate_file.is_file() and not candidate_file.is_symlink() and candidate_file.resolve()==candidate_file:
+                    data=regular(candidate_file,200000)
+                else:
+                    try:
+                        data=fetch("https://raw.githubusercontent.com/NousResearch/hermes-agent/"+TARGET+"/"+p,200000)
+                    except Exception as exc:
+                        status=getattr(exc,"code",None)
+                        return note("HOLD",reason="target_source_unavailable",file=p,error_type=type(exc).__name__,http_status=status if type(status) is int else None)
                 if blob(data)!=h:return note("HOLD",reason="target_blob_mismatch",file=p)
                 dest.parent.mkdir(parents=True,mode=0o700,exist_ok=True)
                 with dest.open("xb") as f:f.write(data)
