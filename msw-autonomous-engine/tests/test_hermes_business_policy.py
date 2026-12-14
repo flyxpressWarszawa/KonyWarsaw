@@ -126,5 +126,35 @@ class HermesBusinessPolicyTests(unittest.TestCase):
         self.assertNotEqual(first, review('reply_email', row).receipt_key)
 
 
+class SignedWorkerGateTests(unittest.TestCase):
+    def test_worker_accepts_only_code_facts(self):
+        from pathlib import Path
+        from msw_engine.tasks import hermes_business_guard
+        row = proof('job_assignment')
+        result = hermes_business_guard({'action': 'job_assignment', 'facts': row}, Path('.'))
+        self.assertTrue(result['permitted'])
+        self.assertFalse(result['external_action_performed'])
+
+    def test_worker_rejects_contact_data(self):
+        from pathlib import Path
+        from msw_engine.tasks import TaskError, hermes_business_guard
+        row = proof('reply_email')
+        row['email'] = 'personal@example.com'
+        with self.assertRaises(TaskError):
+            hermes_business_guard({'action': 'reply_email', 'facts': row}, Path('.'))
+        row = proof('reply_email')
+        row['source_event_id'] = 'someone@example.com'
+        with self.assertRaises(TaskError):
+            hermes_business_guard({'action': 'reply_email', 'facts': row}, Path('.'))
+
+    def test_worker_rejects_string_consent(self):
+        from pathlib import Path
+        from msw_engine.tasks import TaskError, hermes_business_guard
+        row = proof('first_email')
+        row['individual_consent_verified'] = 'yes'
+        with self.assertRaises(TaskError):
+            hermes_business_guard({'action': 'first_email', 'facts': row}, Path('.'))
+
+
 if __name__ == '__main__':
     unittest.main()
