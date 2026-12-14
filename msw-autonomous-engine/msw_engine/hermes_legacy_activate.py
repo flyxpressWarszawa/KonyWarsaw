@@ -2647,3 +2647,19 @@ def msw_activate_next3():
 if __name__=="__main__":
     try:msw_activate_next3()
     except Exception as exc:msw_next3_note("STOP","all",reason=type(exc).__name__)
+
+
+# Next ten reviewed Atlas candidates: offline manual MSW-compatible tools.
+# Existing live plugins, owner disabled settings, pins and scanner remain authoritative.
+# Each individual adaptation must pass an isolated Python fixture and config readback.
+if __name__ == "__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
+    try:
+        _script=Path(__file__).with_name("msw_atlas_batch10b.py")
+        if _script.is_file() and not _script.is_symlink() and 9000<_script.stat().st_size<80000:
+            _run=subprocess.run([sys.executable,"-I","-B","-u",str(_script)],stdin=subprocess.DEVNULL,
+                                timeout=225,check=False)
+            print("MSWATLAS10B_DRIVER "+json.dumps({"exit":_run.returncode}),flush=True)
+        else:
+            print("MSWATLAS10B_DRIVER HOLD script_missing_or_changed",flush=True)
+    except Exception as _batch_error:
+        print("MSWATLAS10B_DRIVER HOLD "+type(_batch_error).__name__,flush=True)
