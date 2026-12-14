@@ -2880,3 +2880,21 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
             print("MSWATLAS20_DRIVER HOLD source_guard",flush=True)
     except Exception as _exc:
         print("MSWATLAS20_DRIVER HOLD "+type(_exc).__name__,flush=True)
+
+
+# Final ten previously staged Atlas entries, starting from the end of the
+# staging list. The original plugins remain in their isolated profiles.
+# Only non-network MSW-authored compatibility preview tools may be enabled;
+# protected owner selections, source revisions, scanner and real readback gate
+# every operation. No outbound calls, paid endpoints or external control.
+if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
+    try:
+        _last10=Path(__file__).with_name("msw_atlas_final10_20261214.py")
+        if _last10.is_file() and not _last10.is_symlink() and 12000 < _last10.stat().st_size < 50000:
+            _last10_run=subprocess.run([sys.executable,"-I","-B","-u",str(_last10)],
+                stdin=subprocess.DEVNULL,timeout=320,check=False)
+            print("MSWATLASFINAL10_DRIVER "+json.dumps({"exit":_last10_run.returncode}),flush=True)
+        else:
+            print("MSWATLASFINAL10_DRIVER HOLD source_guard",flush=True)
+    except Exception as _last10_err:
+        print("MSWATLASFINAL10_DRIVER HOLD "+type(_last10_err).__name__,flush=True)
