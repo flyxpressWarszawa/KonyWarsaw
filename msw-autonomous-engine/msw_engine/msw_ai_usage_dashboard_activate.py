@@ -220,6 +220,9 @@ def patch_api(data):
     # or derive session references. The retained row transformation sees [].
     s=cut(s,"        query = _history_rows_query(columns)","        aggregate = ","        raw_rows = []\n")
     s=cut(s,"        returned_session_ids = ","    except (sqlite3.Error, OSError) as exc:","        global_collisions = {}\n")
+    # The original row serializer depends on individual session identifiers.
+    # This aggregate-only variant must never query or serialize those rows.
+    s=cut(s,"    references = _session_references(","    return {\n        \"available\": True,\n        \"days\": days,","    rows = []\n")
     s=s[:s.index("def _all_profiles_history(")]+ROUTES
     if "fetch_account_usage" in s or "_all_profiles_history" in s or "connection.execute(query" in s:
         raise ValueError("disallowed_runtime_path")
