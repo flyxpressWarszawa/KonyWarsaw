@@ -6,6 +6,9 @@ requests, new Render resources, or automatic cutover. Fail closed on tests.
 """
 import ast, fcntl, hashlib, json, os, re, shutil, signal, stat, subprocess, sys, tempfile, time, tomllib
 from pathlib import Path
+import platform,ssl,tarfile
+from urllib.parse import urlsplit
+from urllib.request import build_opener,HTTPSHandler,ProxyHandler,HTTPRedirectHandler,Request
 BASE=Path("/var/data/msw-hermes")
 LIVE=BASE/"home"
 OLD=BASE/"releases/v0.23.0-2bd378ed1b8d"
@@ -21,6 +24,7 @@ TREE="cd90ec2cf34d1d901f7a8e8233fd382f31249bdc"
 URL="https://github.com/NousResearch/hermes-agent.git"
 RESERVE=1300000000
 PINS={
+"pm/lock.json":"1f6326924cbbfd3ddbd06bc7b2b01b4c26ecb7f0",
 "pyproject.toml":"5bd59c9bc50c976e25c8fa879f90e04480d6d346",
 "uv.lock":"5dd66348e57e0754ee870498e00737f10576667d",
 "run_agent.py":"d0c4d9330c057d6c6ff679cf8c4b06bb92aceae6",
@@ -191,6 +195,56 @@ def find_uv():
                 return str(resolved)
     return None
 
+UV_ARTIFACTS={
+    "x86_64":("uv-x86_64-unknown-linux-gnu.tar.gz","f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f"),
+    "aarch64":("uv-aarch64-unknown-linux-gnu.tar.gz","4bb69cf95ed13f23713bb7bc09f241896ea0c75b7c557e615a20604b82f9c403"),
+}
+class ArtifactRedirect(HTTPRedirectHandler):
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        u=urlsplit(newurl)
+        if u.scheme!="https" or u.hostname not in ("github.com","release-assets.githubusercontent.com","objects.githubusercontent.com") or u.username or u.password or u.port not in (None,443):
+            raise ValueError("unapproved_artifact_redirect")
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+
+def acquire_pinned_uv():
+    # Version and SHA256 taken from official Hermes v0.23.4 pm/lock.json.
+    # Do not call the live PM installer or modify its tool store.
+    if platform.system()!="Linux" or platform.machine() not in UV_ARTIFACTS or platform.libc_ver()[0]!="glibc":
+        raise ValueError("unsupported_uv_platform")
+    filename,wanted=UV_ARTIFACTS[platform.machine()]
+    tool_dir=STATE/"pinned-tools";tool_dir.mkdir(mode=0o700,exist_ok=True)
+    if not real_dir(tool_dir):raise ValueError("tool_path")
+    dest=tool_dir/"uv"
+    if os.path.lexists(dest):raise ValueError("existing_unverified_uv")
+    url="https://github.com/astral-sh/uv/releases/download/0.13.5/"+filename
+    op=build_opener(ProxyHandler({}),HTTPSHandler(context=ssl.create_default_context()),ArtifactRedirect())
+    started=time.monotonic();n=0;h=hashlib.sha256()
+    with tempfile.TemporaryDirectory(prefix="uv-artifact-",dir=STATE) as folder:
+        archive=Path(folder)/"uv.tar.gz"
+        with op.open(Request(url,headers={"User-Agent":"MSW-Hermes-Upgrade/1"}),timeout=15) as resp,archive.open("xb") as out:
+            if resp.status!=200:raise ValueError("uv_download_status")
+            while True:
+                if time.monotonic()-started>60:raise TimeoutError("uv_download_budget")
+                if shutil.disk_usage(BASE).free<RESERVE:raise RuntimeError("disk_reserve")
+                data=resp.read(65536)
+                if not data:break
+                n+=len(data)
+                if n>50000000:raise ValueError("uv_archive_limit")
+                h.update(data);out.write(data)
+        if h.hexdigest()!=wanted:raise ValueError("uv_archive_sha256")
+        expected=filename[:-7]+"/uv"
+        with tarfile.open(archive,mode="r:gz") as t:
+            members=t.getmembers()
+            if len(members)>16:raise ValueError("uv_archive_members")
+            found=[m for m in members if m.name==expected or m.name=="./"+expected]
+            if len(found)!=1 or not found[0].isfile() or not 1<=found[0].size<=100000000:raise ValueError("uv_binary_entry")
+            with t.extractfile(found[0]) as src,dest.open("xb") as out:
+                shutil.copyfileobj(src,out,length=65536)
+            if dest.stat().st_size!=found[0].size:raise ValueError("uv_binary_size")
+        dest.chmod(0o700)
+    note("UV_ARTIFACT_VERIFIED",version="0.13.5",archive_sha256=wanted,downloaded_bytes=n,isolated=True)
+    return str(dest)
+
 def collect_manifest_checks():
     from hermes_yaml import safe_load
     config=safe_load(regular(LIVE/"config.yaml",10000000))
@@ -228,7 +282,7 @@ def main():
         attempt=STATE/"attempt.json"
         if attempt.exists():return note("HOLD",reason="prior_attempt_requires_review")
         git=shutil.which("git");uv=find_uv()
-        if not git or not uv:return note("HOLD",reason="installer_unavailable",git=bool(git),uv=bool(uv))
+        if not git:return note("HOLD",reason="git_unavailable")
         if any(os.path.lexists(p) for p in (RELEASE,ENV,FIXTURE)):return note("HOLD",reason="candidate_path_exists")
         with attempt.open("x") as f:json.dump(dict(revision=TARGET,phase="candidate_install",engine_switched=False),f)
         oldhash=digest(LIVE/"config.yaml")
@@ -237,6 +291,18 @@ def main():
         (STATE/"tmp").mkdir(mode=0o700)
         env={"PATH":str(OLDPY.parent)+":/usr/local/bin:/usr/bin:/bin","HOME":str(STATE/"git-home"),"XDG_CONFIG_HOME":str(STATE/"git-home"),"TMPDIR":str(STATE/"tmp"),"LANG":"C.UTF-8","LC_ALL":"C.UTF-8","PYTHONNOUSERSITE":"1","PYTHONDONTWRITEBYTECODE":"1","GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":"/dev/null","GIT_TERMINAL_PROMPT":"0","GIT_ASKPASS":"/bin/false","GIT_OPTIONAL_LOCKS":"0","UV_NO_CACHE":"1","UV_NO_PROGRESS":"1","UV_PYTHON_DOWNLOADS":"never","UV_LINK_MODE":"copy","UV_CONCURRENT_DOWNLOADS":"2","UV_CONCURRENT_INSTALLS":"1","UV_PROJECT_ENVIRONMENT":str(ENV)}
         os.nice(8)
+        if uv:
+            try:
+                uv_ok=run([uv,"--version"],STATE,env,10,"existing_uv_version").strip().startswith("uv 0.13.5")
+            except RuntimeError:uv_ok=False
+            if not uv_ok:uv=None
+        if not uv:
+            try:uv=acquire_pinned_uv()
+            except Exception as exc:
+                status=getattr(exc,"code",None)
+                return note("HOLD",reason="pinned_uv_acquisition",error_type=type(exc).__name__,http_status=status if type(status) is int else None)
+        if not run([uv,"--version"],STATE,env,10,"pinned_uv_version").strip().startswith("uv 0.13.5"):
+            return note("HOLD",reason="uv_version_mismatch")
         RELEASE.mkdir(mode=0o700)
         opts=[git,"-c","core.hooksPath=/dev/null","-c","credential.helper=","-c","protocol.file.allow=never","-c","protocol.ext.allow=never"]
         note("START",target="0.23.4",revision=TARGET,free_bytes=shutil.disk_usage(BASE).free,engine_switched=False)
