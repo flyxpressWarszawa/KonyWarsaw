@@ -1979,3 +1979,23 @@ if __name__ == "__main__":
             print("MSWATLAS5 HOLD " + json.dumps({"reason": "no_new_configured_receipt"}), flush=True)
     except Exception as _batch_error:
         print("MSWATLAS5 HOLD " + json.dumps({"reason": type(_batch_error).__name__}), flush=True)
+
+
+# Second group of five Atlas candidates. We do not change SENSITIVE and do
+# not bypass manifest dependency, auto-hook, capability or scanner exclusions.
+# The shared legacy activator checks pins, signatures, isolated loading,
+# owner settings, atomic config readback and does not download or use providers.
+if __name__ == "__main__":
+    try:
+        STATE = BASE / "msw-atlas-official-five-20261214-r1"
+        LOW_RISK = frozenset(("blender", "meshy", "snyk", "tavily-plugin", "getyoutubetranscript"))
+        print("MSWATLAS10 START " + json.dumps({"candidates":sorted(LOW_RISK)}),flush=True)
+        main()
+        _receipt=STATE / "receipt.json"
+        if _receipt.is_file() and not _receipt.is_symlink() and _receipt.stat().st_size < 4096:
+            _row=json.loads(_receipt.read_text())
+            print("MSWATLAS10 CONFIGURED "+json.dumps({"names":_row.get("names",[]),"count":_row.get("count",0),"state":_row.get("state")}),flush=True)
+        else:
+            print("MSWATLAS10 HOLD "+json.dumps({"reason":"no_new_configured_receipt"}),flush=True)
+    except Exception as _e:
+        print("MSWATLAS10 HOLD "+json.dumps({"reason":type(_e).__name__}),flush=True)
