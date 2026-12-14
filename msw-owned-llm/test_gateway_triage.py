@@ -23,7 +23,7 @@ class Proc:
 
 class TestGatewayTriage(unittest.TestCase):
     def make_runtime(self,category):
-        cls=select_method("ModelRuntime","triage",{"Fault":Fault,"leadtriage":leadtriage,"time":time})
+        cls=select_method("ModelRuntime","triage",{"Fault":Fault,"leadtriage":leadtriage,"time":time,"json":json})
         obj=cls()
         obj.ready=True; obj.proc=Proc(); obj.calls=deque(); obj.lock=threading.Lock()
         def backend(path,payload):
