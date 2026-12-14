@@ -3170,3 +3170,18 @@ def msw_audit_held_caution():
 if __name__=="__main__":
     try:msw_audit_held_caution()
     except Exception as exc:print("MSWCAUTIONREVIEW STOP",type(exc).__name__,flush=True)
+
+
+# Restore held Atlas sources ONLY into a separate private, non-executable review
+# directory; no imports, installs or enablement. Exact source+manifest pins.
+if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
+    try:
+        _held=Path(__file__).with_name("msw_atlas_held_source_audit.py")
+        if _held.is_file() and not _held.is_symlink() and inbox_blob(safe_bytes(_held,limit=20000))=="9121d3164a1e249c779a453472b6ab2484eb33d5":
+            _held_env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(BASE),LANG="C.UTF-8",PYTHONNOUSERSITE="1",PYTHONDONTWRITEBYTECODE="1",HERMES_ENABLE_PROJECT_PLUGINS="0",RENDER_SERVICE_ID=SERVICE)
+            _held_run=subprocess.run([sys.executable,"-I","-B","-u",str(_held)],env=_held_env,stdin=subprocess.DEVNULL,timeout=300,check=False)
+            print("MSWATLASHELDREVIEW_DRIVER",json.dumps({"exit":_held_run.returncode}),flush=True)
+        else:
+            print("MSWATLASHELDREVIEW_DRIVER HOLD source_guard",flush=True)
+    except Exception as _held_exc:
+        print("MSWATLASHELDREVIEW_DRIVER HOLD",type(_held_exc).__name__,flush=True)
