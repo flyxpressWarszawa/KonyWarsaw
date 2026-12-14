@@ -138,7 +138,7 @@ async def api(request):
 
 # The normal workroom uses screenshots. Start the two legacy desktop processes
 # only for a live, authenticated noVNC viewer, and share them between viewers.
-VNC_COMMANDS=[["x11vnc","-display",":99","-localhost","-forever","-shared","-nopw","-rfbport","5900","-quiet"],["websockify","127.0.0.1:6081","127.0.0.1:5900"]]
+VNC_COMMANDS=[["x11vnc","-display",":99","-localhost","-forever","-shared","-nopw","-rfbport","5900","-quiet"]]
 VIEWERS=0
 BRIDGE=[]
 BRIDGE_LOCK=asyncio.Lock()
@@ -191,26 +191,45 @@ async def socket(request):
     finally: await asyncio.shield(release_bridge())
 
 async def bridge_socket(request):
-    client=web.WebSocketResponse(protocols=['binary'])
-    async with ClientSession() as session:
-        for attempt in range(15):
-            try:
-                remote=await session.ws_connect('http://127.0.0.1:6081/',protocols=['binary'])
-                break
-            except OSError:
-                if attempt==14: raise web.HTTPServiceUnavailable()
-                await asyncio.sleep(.15)
-        async with remote:
-            await client.prepare(request)
-            async def relay(src,dst):
-                async for msg in src:
-                    if msg.type==WSMsgType.BINARY: await dst.send_bytes(msg.data)
-                    elif msg.type==WSMsgType.TEXT: await dst.send_str(msg.data)
-                    else: break
-            jobs=[asyncio.create_task(relay(client,remote)),asyncio.create_task(relay(remote,client))]
-            await asyncio.wait(jobs,return_when=asyncio.FIRST_COMPLETED)
-            for j in jobs:j.cancel()
-            await asyncio.gather(*jobs,return_exceptions=True)
+    # noVNC sends raw RFB bytes in binary WebSocket frames. Relay those frames
+    # directly to the loopback VNC server; a second websockify daemon is not needed.
+    last_error=None
+    for attempt in range(20):
+        try:
+            reader,writer=await asyncio.open_connection('127.0.0.1',5900)
+            break
+        except OSError as exc:
+            last_error=exc
+            if attempt<19: await asyncio.sleep(.2)
+    else:
+        print('MSW-VNC TCP unavailable',type(last_error).__name__,getattr(last_error,'errno',None),flush=True)
+        raise web.HTTPServiceUnavailable(text='Pulpit VNC jest chwilowo niedostepny')
+    client=web.WebSocketResponse(protocols=['binary'],max_msg_size=8*1024*1024)
+    try:
+        await client.prepare(request)
+        async def to_vnc():
+            async for msg in client:
+                if msg.type==WSMsgType.BINARY:
+                    writer.write(msg.data)
+                    await writer.drain()
+                elif msg.type==WSMsgType.ERROR:
+                    break
+        async def to_browser():
+            while True:
+                data=await reader.read(65536)
+                if not data: break
+                await client.send_bytes(data)
+        tasks=[asyncio.create_task(to_vnc()),asyncio.create_task(to_browser())]
+        try:
+            await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in tasks: task.cancel()
+            await asyncio.gather(*tasks,return_exceptions=True)
+    finally:
+        writer.close()
+        try: await asyncio.wait_for(writer.wait_closed(),2)
+        except (OSError,asyncio.TimeoutError): pass
+        if not client.closed: await client.close()
     return client
 
 EXTENSION_ID='lpkkeabhgbkcknfkpoljiadonjicccjg'
