@@ -129,6 +129,10 @@ export function routeSkill(query, catalog, {limit = 5} = {}) {
     let score = 0;
     for (const token of q) if (t.has(token)) score += ['estimate','sitemap','welding','form','intake','scope'].includes(token) ? 4 : 2;
     if (scope === 'estimate' && t.has('estimate') && t.has('scope')) score += 3;
+    // Estimate review is more specific than buyer discovery: a generic client + quote
+    // match must not outrank a candidate whose title/id describes quote preparation or review.
+    if (scope === 'estimate' && (q.has('scope') || q.has('repair')) && t.has('estimate') &&
+        ['scope','repair','proposal','drafter','reviewer'].some(term => t.has(term))) score += 4;
     if (scope === 'form' && t.has('form') && (t.has('intake') || t.has('crm'))) score += 3;
     if (scope === 'form' && q.has('repair') && t.has('form')) {
       if (t.has('handling') || t.has('validation') || t.has('error')) score += 8;
