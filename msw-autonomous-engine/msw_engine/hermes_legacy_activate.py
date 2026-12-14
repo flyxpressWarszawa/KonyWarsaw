@@ -546,3 +546,175 @@ if __name__=="__main__":
     except Exception as exc: note("STOP",reason=type(exc).__name__)
     try: activate_inbox()
     except Exception as exc: inbox_note("STOP",reason=type(exc).__name__)
+
+
+# Token Saver: deliberately limited MSW adaptation, not the upstream full plugin.
+TOKEN_STATE=BASE/"msw-atlas-token-saver-20261214-r1"
+TOKEN_REV="dcc7cb1c391f30db32c9131c355b2b189a6293c3"
+TOKEN_PINS={"plugin.yaml":"4d240e8786fd1245ee0be54e432b63fbbf85a64f", "__init__.py":"ad03f11888d2369d4fa23631768425cec2e218ab", "pricing.py":"942986f90ddc21c5b21451a04f30f8efeca07ea7", "LICENSE":"25592370d1acacd177cfda960f7f9ca36738f5d2"}
+TOKEN_CODE=r'''"""MSW local-counts adaptation of MIT-licensed Token Saver (Hiutaky, 2026).
+No pricing refresh, HTTP listener, persistence, model identifiers or prompt data.
+"""
+import json
+from threading import Lock
+
+_lock = Lock()
+_totals = dict(requests=0, input_tokens=0, output_tokens=0, total_tokens=0)
+
+
+def _n(usage, key):
+    value = usage.get(key)
+    return value if type(value) is int and 0 <= value <= 10**9 else 0
+
+
+def _record(**kwargs):
+    usage = kwargs.get('usage')
+    if type(usage) is not dict or not any(type(usage.get(k)) is int and 0 <= usage[k] <= 10**9 for k in ('prompt_tokens','input_tokens','output_tokens','total_tokens')):
+        return
+    incoming = _n(usage, 'prompt_tokens') or sum(_n(usage, k) for k in ('input_tokens','cache_read_tokens','cache_write_tokens'))
+    outgoing = _n(usage, 'output_tokens')
+    total = _n(usage, 'total_tokens') or incoming + outgoing
+    with _lock:
+        _totals['requests'] += 1
+        _totals['input_tokens'] += incoming
+        _totals['output_tokens'] += outgoing
+        _totals['total_tokens'] += total
+
+
+def _summary(raw_args=''):
+    with _lock:
+        return json.dumps(dict(_totals, scope='process_only', pricing='disabled', persistence=False), sort_keys=True)
+
+
+def register(ctx):
+    ctx.register_hook('post_api_request', _record)
+    ctx.register_command('token-saver', _summary, description='MSW: local aggregate token counts; no network or billing estimate.', args_hint='')
+'''
+TOKEN_CODE_SHA="14e484bc02184089134c234b4e89ca33d4302db59007207d9f53be6fce873986"
+TOKEN_FIXTURE=r'''import json,sys,runpy
+from pathlib import Path
+src=Path(sys.argv[1]); data=src.read_bytes()
+def deny(event,args):
+    if event.startswith(('socket.','subprocess.')) or event in ('os.system','os.fork','os.posix_spawn','os.exec','os.rename','os.remove','os.mkdir'):
+        raise PermissionError('offline_fixture')
+    if event=='open' and len(args)>2 and isinstance(args[2],int):
+        import os
+        if args[2]&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND):raise PermissionError('write_fixture')
+import threading
+sys.addaudithook(deny)
+ns={'__name__':'msw_token_fixture'};exec(compile(data,'token-saver','exec'),ns)
+class C:
+    def __init__(self):self.h={};self.c={}
+    def register_hook(self,n,f):self.h[n]=f
+    def register_command(self,n,f,**kw):self.c[n]=f
+c=C();ns['register'](c)
+assert list(c.h)==['post_api_request'] and list(c.c)==['token-saver']
+h=c.h['post_api_request'];cmd=c.c['token-saver']
+assert json.loads(cmd())['requests']==0
+h(usage={'input_tokens':7,'cache_read_tokens':3,'output_tokens':2},model='PRIVATE_FIXTURE',prompt='PRIVATE_FIXTURE')
+assert json.loads(cmd())['total_tokens']==12 and 'PRIVATE_FIXTURE' not in cmd()
+h(usage={'prompt_tokens':20,'input_tokens':5,'output_tokens':4,'total_tokens':24})
+assert json.loads(cmd())['total_tokens']==36 and json.loads(cmd())['input_tokens']==30
+h(usage={'input_tokens':'bad','output_tokens':-1});h(usage={'total_tokens':True});h(usage=None)
+assert json.loads(cmd('refresh'))['requests']==2 and json.loads(cmd())['pricing']=='disabled' and json.loads(cmd())['persistence'] is False
+print('MSWTOKENSAVER_FIXTURE_OK')
+'''
+
+def token_note(event,**details):
+    print('MSWTOKENSAVER',event,json.dumps(details,sort_keys=True,separators=(',',':'))[:900],flush=True)
+
+def activate_token_saver():
+    if os.getenv('RENDER_SERVICE_ID')!=SERVICE:return
+    os.umask(0o077)
+    if not pdir(HOME) or not pdir(BASE) or not VENV.is_file():return token_note('HOLD',reason='paths')
+    TOKEN_STATE.mkdir(mode=0o700,exist_ok=True)
+    if not pdir(TOKEN_STATE) or TOKEN_STATE.stat().st_uid!=os.geteuid() or TOKEN_STATE.stat().st_mode&0o077:return token_note('HOLD',reason='state_path')
+    with os.fdopen(os.open(TOKEN_STATE/'lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600),'w') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if (TOKEN_STATE/'receipt.json').exists():return token_note('DONE',reason='existing_receipt')
+        _activate_token_saver_locked()
+
+def _activate_token_saver_locked():
+    import copy
+    from hermes_yaml import safe_load,roundtrip_yaml
+    from tools.plugin_guard import scan_plugin,PLUGIN_SCANNER_VERSION
+    from pm.plugins_state import read_home_selection
+    name='token-saver';plugins=HOME/'plugins';config=HOME/'config.yaml';metadata=plugins/'.install-metadata.json';dest=plugins/name
+    original=safe_bytes(config);metaraw=safe_bytes(metadata)
+    initial=safe_load(original);plugs=initial['plugins'];meta=json.loads(metaraw.decode('utf-8-sig'))
+    if re.search(rb'(?im)^\s*scan_on_install:\s*(false|no|off|0)\b',original):return token_note('HOLD',reason='scanner_disabled')
+    enabled=list(plugs.get('enabled') or []);entries=plugs.get('entries') or {}
+    for alias in (name,'token-cost'):
+        if alias in enabled or alias in entries or alias in meta or alias in (plugs.get('disabled') or []) or alias in (plugs.get('disabled_by_update') or []) or os.path.lexists(plugins/alias):return token_note('HOLD',reason='existing_or_owner_setting',name=alias)
+    for other in plugins.iterdir():
+        if not pdir(other):continue
+        for mp in (other/'plugin.yaml',other/'plugin.json'):
+            if not mp.is_file():continue
+            manifest=safe_load(safe_bytes(mp))
+            if not isinstance(manifest,dict):continue
+            if manifest.get('name') in (name,'token-cost') or any(name in (manifest.get(k) or []) for k in ('commands','provides_commands')):return token_note('HOLD',reason='manifest_collision')
+    src=ATLAS/'profiles'/'atlas'/'plugins'/name
+    if not pdir(src):return token_note('HOLD',reason='source_missing')
+    receipts=[json.loads(line) for line in safe_bytes(ATLAS/'receipts.jsonl').decode().splitlines() if line.strip()]
+    if not any(x.get('plugin')==name and x.get('status')=='VERIFIED' and x.get('revision')==TOKEN_REV for x in receipts):return token_note('HOLD',reason='receipt_mismatch')
+    rec=json.loads(safe_bytes(src.parent/'.install-metadata.json').decode('utf-8-sig')).get(name,{})
+    if rec.get('revision')!=TOKEN_REV or rec.get('pinned') is not True or rec.get('allow_removed'):return token_note('HOLD',reason='source_pin_mismatch')
+    inputs={}
+    for filename,pin in TOKEN_PINS.items():
+        data=safe_bytes(src/filename)
+        if inbox_blob(data)!=pin:return token_note('HOLD',reason='blob_mismatch',file=filename)
+        inputs[filename]=data
+    if scan_plugin(src).verdict!='safe':return token_note('HOLD',reason='upstream_scanner')
+    if hashlib.sha256(TOKEN_CODE.encode()).hexdigest()!=TOKEN_CODE_SHA:return token_note('HOLD',reason='local_code_pin')
+    manifest=safe_load(inputs['plugin.yaml'])
+    if manifest.get('name')!=name or str(manifest.get('version'))!='1.1.0':return token_note('HOLD',reason='manifest')
+    # Only the reviewed, network-free local implementation is installed. No upstream auto-exec or UI assets.
+    manifest.update(version='1.1.0+msw.1',description='MSW local aggregate token counts; process memory only; no price refresh or HTTP listener.',hooks=['post_api_request'],commands=[name],license='MIT')
+    if 'provides_hooks' in manifest:manifest['provides_hooks']=['post_api_request']
+    work=Path(tempfile.mkdtemp(prefix='batch-',dir=TOKEN_STATE));stage=work/name;stage.mkdir(mode=0o700)
+    (stage/'plugin.yaml').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')
+    (stage/'__init__.py').write_text(TOKEN_CODE)
+    (stage/'LICENSE').write_bytes(inputs['LICENSE'])
+    compile(TOKEN_CODE,'token-saver','exec')
+    verdict=scan_plugin(stage)
+    if verdict.verdict!='safe':return token_note('HOLD',reason='local_scanner_'+verdict.verdict)
+    stagehash=digest_folder(stage);localrec=dict(rec)
+    localrec.update(msw_local_variant='token-saver-local-counts-v1',msw_upstream_revision=TOKEN_REV,msw_tree_sha256=stagehash)
+    loaded,why,count=test(name,stage,localrec)
+    if not loaded or count<2:return token_note('HOLD',reason='isolated_registration',registered=count,detail=str(why)[:120])
+    env=dict(PATH=str(VENV.parent)+':/usr/local/bin:/usr/bin:/bin',HOME=str(work),HERMES_HOME=str(work),PYTHONDONTWRITEBYTECODE='1',HERMES_ENABLE_PROJECT_PLUGINS='0',NO_COLOR='1',LANG='C.UTF-8')
+    probe=subprocess.run([str(VENV),'-I','-B','-u','-c',TOKEN_FIXTURE,str(stage/'__init__.py')],cwd=work,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=27)
+    if probe.returncode!=0 or b'MSWTOKENSAVER_FIXTURE_OK' not in probe.stdout:return token_note('HOLD',reason='offline_fixture',returncode=probe.returncode)
+    if digest_folder(stage)!=stagehash or config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):return token_note('HOLD',reason='concurrent_change')
+    target=roundtrip_yaml().load(original.decode('utf-8-sig'));expected=copy.deepcopy(initial)
+    for obj in (target,expected):
+        obj['plugins']['enabled']=enabled+[name]
+        if obj['plugins'].get('entries') is None:obj['plugins']['entries']={}
+        obj['plugins']['entries'][name]={'granted_capabilities':[],'allow_tool_override':False}
+    buf=io.StringIO();roundtrip_yaml().dump(target,buf);new=buf.getvalue().encode()
+    if safe_load(new)!=expected:return token_note('HOLD',reason='config_roundtrip')
+    new_meta=dict(meta);new_meta[name]=localrec;new_meta_bytes=json.dumps(new_meta,ensure_ascii=False,sort_keys=True).encode()
+    (work/'config.before').write_bytes(original);(work/'metadata.before').write_bytes(metaraw)
+    token_note('TEST_PASS',source_files=len(inputs),registered=count,fixture='counts_only_no_network',scanner=PLUGIN_SCANNER_VERSION)
+    installed=False
+    try:
+        if config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):raise ValueError('concurrent_change')
+        os.rename(stage,dest);installed=True
+        atomic(metadata,new_meta_bytes,metaraw);atomic(config,new,original)
+        selection=read_home_selection(HOME).get('plugins',{})
+        if name not in (selection.get('enabled') or []) or safe_load(config.read_bytes())!=expected or json.loads(metadata.read_text())!=new_meta or digest_folder(dest)!=stagehash:raise ValueError('readback')
+        receipt={'name':name,'version':'1.1.0+msw.1','state':'configured_enabled','upstream_revision':TOKEN_REV,'tree_sha256':stagehash,'registered':count,'fixture':'counts_only_no_network','readback':'OK'}
+        with (TOKEN_STATE/'receipt.json').open('x') as f:json.dump(receipt,f,sort_keys=True)
+    except Exception as exc:
+        try:
+            if config.read_bytes()==new:atomic(config,original,new)
+            if config.read_bytes()==original and metadata.read_bytes()==new_meta_bytes:atomic(metadata,metaraw,new_meta_bytes)
+            if installed and config.read_bytes()==original and metadata.read_bytes()==metaraw and digest_folder(dest)==stagehash:os.rename(dest,work/'rolled_back_token_saver')
+            token_note('ROLLBACK',reason=type(exc).__name__,config_restored=config.read_bytes()==original,metadata_restored=metadata.read_bytes()==metaraw)
+        except Exception as e:token_note('HOLD',reason='rollback_requires_review',detail=type(e).__name__)
+        return
+    token_note('PRODUCTION_ENABLED',name=name,version='1.1.0+msw.1',registered=count,readback='OK',mode='local_counts_only',other_settings_preserved=True)
+
+if __name__=="__main__":
+    try:activate_token_saver()
+    except Exception as exc:token_note('STOP',reason=type(exc).__name__)
