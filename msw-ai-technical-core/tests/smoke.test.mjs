@@ -40,3 +40,21 @@ test('Hermes candidate router: four owner acceptance prompts stay read-only',asy
   }
 });
 test('cleanup',()=>{m.server.close()});
+
+test('Hermes plain estimate review imperatives do not substitute drafting',async()=>{
+  const {routeSkill}=await import('../skill-match.mjs');
+  const draft={name:'quote-drafter',title:'Opracowanie oferty i kosztorysu'};
+  const review={name:'technical-estimate-reviewer',title:'Weryfikacja kosztorysu i zakresu naprawy'};
+  for(const query of ['Skontroluj kosztorys klienta','Sprawdź kosztorys','Oceń kosztorys klienta','Review customer estimate']){
+    const r=routeSkill(query,[draft]);
+    assert.equal(r.status,'NO_MATCH',query);
+    assert.equal(r.fallbackHint.kind,'LOCAL_ESTIMATE_REVIEW_GUIDANCE',query);
+    assert.equal(r.fallbackHint.actionsExecuted,false,query);
+  }
+  const r=routeSkill('Skontroluj kosztorys klienta',[draft,review]);
+  assert.equal(r.matches[0].id,review.name);
+  assert.equal(r.matches[0].actionsExecuted,false);
+  const c=routeSkill('Przygotuj kosztorys i sprawdź zakres naprawy',[draft]);
+  assert.equal(c.matches[0].id,draft.name);
+  assert.equal(c.fallbackHint,undefined);
+});
