@@ -55,6 +55,12 @@ from pathlib import Path
 src=Path(sys.argv[1]);root=Path(sys.argv[2])
 sys.path.insert(0,str(src))
 phase="start"
+# Resolve interpreter-library paths before adding the audit hook. Importing
+# sysconfig from inside an open-event callback can recursively reenter it
+# while the module is only partially initialized.
+import sysconfig
+protected=Path("/var/data/msw-hermes/home")
+allowed=tuple(Path(sysconfig.get_path(k)).resolve() for k in ("stdlib","platstdlib","purelib","platlib") if sysconfig.get_path(k))
 def stop(event,args):
     if event in ("socket.connect","socket.sendto","socket.getaddrinfo","os.system","os.exec","os.posix_spawn","os.fork"):
         raise PermissionError("offline_fixture")
@@ -66,12 +72,9 @@ def stop(event,args):
         path=Path(args[0])
         if path.is_absolute():
             p=path.resolve()
-            protected=Path("/var/data/msw-hermes/home")
             if p==protected or p.is_relative_to(protected):
                 # Interpreter libraries can live inside the managed home.
                 # All config, DB, credentials and plugin data remain blocked.
-                import sysconfig
-                allowed=[Path(sysconfig.get_path(k)).resolve() for k in ("stdlib","platstdlib","purelib","platlib") if sysconfig.get_path(k)]
                 flags=args[2] if len(args)>2 and isinstance(args[2],int) else 0
                 mode=args[1] if len(args)>1 else None
                 if not (mode in (None,"r","rb") and not flags&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND)
@@ -84,13 +87,20 @@ info=get_version_info()
 assert info.base_version=="0.23.4" and info.commit=="8fc0374447313e276f6b9a2764bfc750190c966a"
 sys.addaudithook(stop)
 try:
-    phase="native_imports"
+    phase="native_import_manifest"
     from hermes_cli.plugins_manifest import version_satisfies
+    phase="native_import_plugins"
     from hermes_cli.plugins import VALID_HOOKS
+    phase="native_import_config"
     from hermes_cli.config import load_config,get_env_value
+    phase="native_import_state"
     from hermes_state_registry import acquire,release_or_close
+    phase="native_import_agent"
     from run_agent import AIAgent
-    import mcp,fastapi
+    phase="native_import_mcp"
+    import mcp
+    phase="native_import_fastapi"
+    import fastapi
     phase="adapter_contract"
     parameters=set(inspect.signature(AIAgent).parameters)
     needed={"model","provider","base_url","skip_context_files","skip_memory","skip_background_review","load_soul_identity","run_budget_seconds","cwd"}
@@ -122,7 +132,14 @@ try:
     result=dict(version=info.base_version,commit=info.commit,synthetic_db_migration=True,adapter_contract=True,plugin_manifests_checked=len(entries),manifest_issues=issues[:30],manifest_issue_count=len(issues),provider_calls=0,live_db_modified=False)
     print("MSW_UPGRADE_NEW_FIXTURE "+json.dumps(result,sort_keys=True),flush=True)
 except BaseException as exc:
-    print("MSW_UPGRADE_NEW_FIXTURE_ERROR "+json.dumps({"phase":phase,"type":type(exc).__name__}),flush=True)
+    frames=[]
+    tb=exc.__traceback__
+    while tb is not None:
+        name=Path(tb.tb_frame.f_code.co_filename).name
+        if name.endswith(".py") and name.replace("_","").replace(".","").isalnum():
+            frames.append({"file":name[:80],"line":tb.tb_lineno})
+        tb=tb.tb_next
+    print("MSW_UPGRADE_NEW_FIXTURE_ERROR "+json.dumps({"phase":phase,"type":type(exc).__name__,"frames":frames[-8:]}),flush=True)
     raise SystemExit(1)
 '''
 def note(event,**fields):
@@ -168,7 +185,7 @@ def run(argv,cwd,env,seconds,label):
         if p.returncode:
             # Only error categories and fixed fixture markers, no command output.
             data=raw.decode("utf-8","replace")
-            code=next((x for x in ("No space left on device","No solution found","Failed to download","Failed to build","could not resolve host","Authentication failed","not found","PermissionError","ModuleNotFoundError","ImportError","AssertionError") if x.lower() in data.lower()),"nonzero")
+            code=next((x for x in ("No space left on device","No solution found","Failed to download","Failed to build","could not resolve host","Authentication failed","not found","PermissionError","ModuleNotFoundError","ImportError","AttributeError","AssertionError") if x.lower() in data.lower()),"nonzero")
             detail=[]
             for l in data.splitlines():
                 if l.startswith("MSW_UPGRADE_NEW_FIXTURE_ERROR "):
@@ -268,7 +285,7 @@ def main():
     os.umask(0o077)
     if not real_dir(BASE) or not real_dir(LIVE) or not real_dir(OLD) or not OLDPY.is_file():return note("HOLD",reason="runtime_paths")
     if sys.version_info[:2]!=(3,14):return note("HOLD",reason="python_version",current="%d.%d"%sys.version_info[:2])
-    if shutil.disk_usage(BASE).free<2600000000:return note("HOLD",reason="initial_disk_reserve",free_bytes=shutil.disk_usage(BASE).free)
+    if shutil.disk_usage(BASE).free<RESERVE:return note("HOLD",reason="disk_reserve",free_bytes=shutil.disk_usage(BASE).free)
     STATE.mkdir(mode=0o700,exist_ok=True)
     if not real_dir(STATE) or STATE.stat().st_uid!=os.geteuid() or STATE.stat().st_mode&0o077:return note("HOLD",reason="state_permissions")
     with os.fdopen(os.open(STATE/"lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600),"w") as lock:
@@ -280,15 +297,32 @@ def main():
                 return note("DONE",reason="existing_candidate",state=r.get("state"),engine_switched=False)
             return note("HOLD",reason="candidate_drift")
         attempt=STATE/"attempt.json"
-        if attempt.exists():return note("HOLD",reason="prior_attempt_requires_review")
+        retry=attempt.exists()
+        fixture=FIXTURE
+        retry_marker=STATE/"retry-import-audit-v2.json"
         git=shutil.which("git");uv=find_uv()
         if not git:return note("HOLD",reason="git_unavailable")
-        if any(os.path.lexists(p) for p in (RELEASE,ENV,FIXTURE)):return note("HOLD",reason="candidate_path_exists")
-        with attempt.open("x") as f:json.dump(dict(revision=TARGET,phase="candidate_install",engine_switched=False),f)
+        if retry:
+            prior=json.loads(regular(attempt,100000))
+            if prior!={"revision":TARGET,"phase":"candidate_install","engine_switched":False}:
+                return note("HOLD",reason="unrecognized_prior_attempt")
+            if os.path.lexists(retry_marker):return note("HOLD",reason="review_retry_receipt")
+            if not all(real_dir(p) for p in (RELEASE,ENV,FIXTURE)) or not (ENV/"bin/python").is_file() or not (FIXTURE/"state.db").is_file():
+                return note("HOLD",reason="prior_install_incomplete")
+            fixture=STATE/"fixture-home-import-audit-v2"
+            if os.path.lexists(fixture):return note("HOLD",reason="retry_fixture_exists")
+            cached_uv=STATE/"pinned-tools"/"uv"
+            if cached_uv.is_file() and not cached_uv.is_symlink() and real_dir(cached_uv.parent):
+                uv=str(cached_uv)
+        else:
+            if shutil.disk_usage(BASE).free<2600000000:return note("HOLD",reason="initial_disk_reserve",free_bytes=shutil.disk_usage(BASE).free)
+            if any(os.path.lexists(p) for p in (RELEASE,ENV,FIXTURE)):return note("HOLD",reason="candidate_path_exists")
+            with attempt.open("x") as f:json.dump(dict(revision=TARGET,phase="candidate_install",engine_switched=False),f)
         oldhash=digest(LIVE/"config.yaml")
-        (STATE/"git-home").mkdir(mode=0o700)
-        (STATE/"empty-template").mkdir(mode=0o700)
-        (STATE/"tmp").mkdir(mode=0o700)
+        for folder in (STATE/"git-home",STATE/"empty-template",STATE/"tmp"):
+            folder.mkdir(mode=0o700,exist_ok=retry)
+            if not real_dir(folder) or folder.stat().st_uid!=os.geteuid() or folder.stat().st_mode&0o077:
+                raise ValueError("unsafe_working_directory")
         env={"PATH":str(OLDPY.parent)+":/usr/local/bin:/usr/bin:/bin","HOME":str(STATE/"git-home"),"XDG_CONFIG_HOME":str(STATE/"git-home"),"TMPDIR":str(STATE/"tmp"),"LANG":"C.UTF-8","LC_ALL":"C.UTF-8","PYTHONNOUSERSITE":"1","PYTHONDONTWRITEBYTECODE":"1","GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":"/dev/null","GIT_TERMINAL_PROMPT":"0","GIT_ASKPASS":"/bin/false","GIT_OPTIONAL_LOCKS":"0","UV_NO_CACHE":"1","UV_NO_PROGRESS":"1","UV_PYTHON_DOWNLOADS":"never","UV_LINK_MODE":"copy","UV_CONCURRENT_DOWNLOADS":"2","UV_CONCURRENT_INSTALLS":"1","UV_PROJECT_ENVIRONMENT":str(ENV)}
         os.nice(8)
         if uv:
@@ -296,6 +330,7 @@ def main():
                 uv_ok=run([uv,"--version"],STATE,env,10,"existing_uv_version").strip().startswith("uv 0.13.5")
             except RuntimeError:uv_ok=False
             if not uv_ok:uv=None
+        if not uv and retry:return note("HOLD",reason="prior_uv_not_available")
         if not uv:
             try:uv=acquire_pinned_uv()
             except Exception as exc:
@@ -303,34 +338,49 @@ def main():
                 return note("HOLD",reason="pinned_uv_acquisition",error_type=type(exc).__name__,http_status=status if type(status) is int else None)
         if not run([uv,"--version"],STATE,env,10,"pinned_uv_version").strip().startswith("uv 0.13.5"):
             return note("HOLD",reason="uv_version_mismatch")
-        RELEASE.mkdir(mode=0o700)
         opts=[git,"-c","core.hooksPath=/dev/null","-c","credential.helper=","-c","protocol.file.allow=never","-c","protocol.ext.allow=never"]
-        note("START",target="0.23.4",revision=TARGET,free_bytes=shutil.disk_usage(BASE).free,engine_switched=False)
-        run(opts+["init","--template="+str(STATE/"empty-template")],RELEASE,env,15,"git_init")
-        run(opts+["fetch","--depth=1","--no-tags",URL,"refs/tags/"+TAG+":refs/tags/"+TAG],RELEASE,env,120,"pinned_git_fetch")
-        actual=run(opts+["rev-parse","refs/tags/"+TAG+"^{commit}"],RELEASE,env,10,"tag_identity").strip()
-        tree=run(opts+["rev-parse",TARGET+"^{tree}"],RELEASE,env,10,"tree_identity").strip()
-        if actual!=TARGET or tree!=TREE:raise ValueError("release_identity")
-        run(opts+["checkout","--detach",TARGET],RELEASE,env,90,"checkout")
-        if not all(blob(regular(RELEASE/p,3000000))==h for p,h in PINS.items()):raise ValueError("release_file_pin")
-        note("SOURCE_VERIFIED",revision=TARGET,tree=TREE,critical_pins=len(PINS),lock_verified=True)
-        # Frozen official resolution; only wheels, no sdist build, no editable
-        # installation or dependency mutation of the old runtime. The candidate
-        # imports its source directly for these offline regression tests.
-        run([uv,"sync","--frozen","--no-dev","--no-install-project","--no-build","--extra","mcp","--extra","web","--python",str(OLDPY)],RELEASE,env,300,"frozen_candidate_dependencies")
+        if retry:
+            note("RETRY_VERIFY",target="0.23.4",engine_switched=False,free_bytes=shutil.disk_usage(BASE).free)
+            actual=run(opts+["rev-parse","HEAD"],RELEASE,env,10,"retry_commit_identity").strip()
+            tree=run(opts+["rev-parse","HEAD^{tree}"],RELEASE,env,10,"retry_tree_identity").strip()
+            if actual!=TARGET or tree!=TREE:raise ValueError("retry_release_identity")
+            if run(opts+["status","--porcelain=v1","--untracked-files=all","--ignored=matching"],RELEASE,env,20,"retry_checkout_clean").strip():
+                raise ValueError("retry_checkout_drift")
+            if not all(blob(regular(RELEASE/p,3000000))==h for p,h in PINS.items()):raise ValueError("retry_release_file_pin")
+            offline_env=dict(env,UV_OFFLINE="1")
+            run([uv,"sync","--check","--frozen","--no-dev","--no-install-project","--no-build","--extra","mcp","--extra","web","--python",str(OLDPY)],RELEASE,offline_env,90,"retry_frozen_dependencies_check")
+            with retry_marker.open("x") as f:
+                json.dump(dict(revision=TARGET,phase="synthetic_fixture_retry",engine_switched=False),f)
+            note("RETRY_SOURCE_VERIFIED",revision=TARGET,tree=TREE,critical_pins=len(PINS),reused_existing_environment=True)
+        else:
+            RELEASE.mkdir(mode=0o700)
+            note("START",target="0.23.4",revision=TARGET,free_bytes=shutil.disk_usage(BASE).free,engine_switched=False)
+            run(opts+["init","--template="+str(STATE/"empty-template")],RELEASE,env,15,"git_init")
+            run(opts+["fetch","--depth=1","--no-tags",URL,"refs/tags/"+TAG+":refs/tags/"+TAG],RELEASE,env,120,"pinned_git_fetch")
+            actual=run(opts+["rev-parse","refs/tags/"+TAG+"^{commit}"],RELEASE,env,10,"tag_identity").strip()
+            tree=run(opts+["rev-parse",TARGET+"^{tree}"],RELEASE,env,10,"tree_identity").strip()
+            if actual!=TARGET or tree!=TREE:raise ValueError("release_identity")
+            run(opts+["checkout","--detach",TARGET],RELEASE,env,90,"checkout")
+            if not all(blob(regular(RELEASE/p,3000000))==h for p,h in PINS.items()):raise ValueError("release_file_pin")
+            note("SOURCE_VERIFIED",revision=TARGET,tree=TREE,critical_pins=len(PINS),lock_verified=True)
+            # Frozen official resolution; only wheels, no sdist build, no editable
+            # installation or dependency mutation of the old runtime. The candidate
+            # imports its source directly for these offline regression tests.
+            run([uv,"sync","--frozen","--no-dev","--no-install-project","--no-build","--extra","mcp","--extra","web","--python",str(OLDPY)],RELEASE,env,300,"frozen_candidate_dependencies")
         if not (ENV/"bin/python").is_file():raise ValueError("candidate_interpreter")
-        FIXTURE.mkdir(mode=0o700)
+        fixture.mkdir(mode=0o700)
         rows=collect_manifest_checks()
         if len(rows)<100:raise ValueError("incomplete_plugin_inventory")
-        (FIXTURE/"plugin-manifest-checks.json").write_text(json.dumps(rows,sort_keys=True))
-        testenv=dict(env,HOME=str(FIXTURE),HERMES_HOME=str(FIXTURE),HERMES_ENABLE_PROJECT_PLUGINS="0")
-        oldout=run([str(OLDPY),"-I","-B","-u","-c",OLD_FIXTURE,str(OLD),str(FIXTURE)],OLD,testenv,35,"old_runtime_synthetic_fixture")
+        (fixture/"plugin-manifest-checks.json").write_text(json.dumps(rows,sort_keys=True))
+        testenv=dict(env,HOME=str(fixture),HERMES_HOME=str(fixture),HERMES_ENABLE_PROJECT_PLUGINS="0")
+        oldout=run([str(OLDPY),"-I","-B","-u","-c",OLD_FIXTURE,str(OLD),str(fixture)],OLD,testenv,35,"old_runtime_synthetic_fixture")
         if "MSW_UPGRADE_OLD_FIXTURE_OK" not in oldout:raise ValueError("old_fixture_receipt")
-        newout=run([str(ENV/"bin/python"),"-I","-B","-u","-c",NEW_FIXTURE,str(RELEASE),str(FIXTURE)],RELEASE,testenv,75,"candidate_native_migration_and_api")
+        newout=run([str(ENV/"bin/python"),"-I","-B","-u","-c",NEW_FIXTURE,str(RELEASE),str(fixture)],RELEASE,testenv,75,"candidate_native_migration_and_api")
         proofs=[json.loads(line.split(" ",1)[1]) for line in newout.splitlines() if line.startswith("MSW_UPGRADE_NEW_FIXTURE ")]
         if len(proofs)!=1 or proofs[0].get("version")!="0.23.4" or proofs[0].get("commit")!=TARGET:raise ValueError("candidate_fixture_receipt")
         proof=proofs[0]
         config_same=digest(LIVE/"config.yaml")==oldhash
+        if not config_same:raise ValueError("live_config_changed_during_test")
         report=dict(state="candidate_ready" if proof.get("manifest_issue_count")==0 else "candidate_hold_manifest_issues",version="0.23.4",revision=TARGET,tree=TREE,proof=proof,source_pins=PINS,live_config_unchanged=config_same,engine_switched=False,production_database_modified=False,rollback_runtime_preserved=OLDPY.is_file(),required_cutover="review and migrate pinned supervisor/native adapters before production switch")
         with receipt.open("x") as f:json.dump(report,f,sort_keys=True)
         note("CANDIDATE_TESTED",**report)
