@@ -2419,3 +2419,231 @@ def _activate_plan_mode_locked():
 if __name__=="__main__":
     try:activate_plan_mode()
     except Exception as exc:plan_note("STOP",reason=type(exc).__name__)
+
+# MSW Atlas next three: bounded offline adapters, not full external integrations.
+# Unlike upstream clients, these tools do not browse, invoke Snyk, fetch video,
+# sign messages or operate the CRM. Original pinned trees remain isolated.
+MSW_NEXT3={
+    'tracekit': ('fb69dd228438db74f71b9771dda445fb84f7aae5', 'msw_tracekit_local_proof'),
+    'webly': ('e952ff954b23a2ea564e784e9807cc274fa9ba8b', 'msw_webly_html_check'),
+    'getyoutubetranscript': ('b2a09f488620fdbc07e3ec2f45c2cbda39f3161f', 'msw_transcript_local_format'),
+}
+MSW_NEXT3_CODE={
+'tracekit': r'''"""MSW content-free local SHA256 proof generator. No signing or storage."""
+import json,hashlib
+def run(args,**_):
+    if type(args) is not dict or set(args)!={'event_ids'} or type(args['event_ids']) is not list:
+        return json.dumps({'ok':False,'error':'input'})
+    v=args['event_ids']
+    if len(v)>40 or any(type(x) is not str or len(x)>48 or not x.isascii() or not all(c.isalnum() or c in '-_.' for c in x) for x in v):
+        return json.dumps({'ok':False,'error':'bounds'})
+    h=bytes(32)
+    for x in v:h=hashlib.sha256(h+x.encode('ascii')+b'\0').digest()
+    return json.dumps({'ok':True,'events':len(v),'sha256':h.hex(),'local_only':True,'signed':False,'stored':False,'external_calls':0},sort_keys=True)
+def register(ctx):
+    schema={'name':'msw_tracekit_local_proof','description':'Manual, local hash of synthetic event IDs only; not a digital signature or trace collector.','parameters':{'type':'object','properties':{'event_ids':{'type':'array','items':{'type':'string','maxLength':48},'maxItems':40}},'required':['event_ids'],'additionalProperties':False}}
+    ctx.register_tool(name='msw_tracekit_local_proof',toolset='msw_atlas_manual',schema=schema,handler=run)
+''',
+'webly':r'''"""MSW offline HTML content check; no browser, uploads or web publishing."""
+import json
+from html.parser import HTMLParser
+class Check(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.title_on=False;self.title='';self.h1=0;self.img=0;self.alt_missing=0;self.desc=False
+    def handle_starttag(self,tag,attrs):
+        a=dict(attrs)
+        if tag=='title':self.title_on=True
+        if tag=='h1':self.h1+=1
+        if tag=='img':
+            self.img+=1
+            if not (a.get('alt') or '').strip():self.alt_missing+=1
+        if tag=='meta' and (a.get('name') or '').lower()=='description' and (a.get('content') or '').strip():self.desc=True
+    def handle_endtag(self,tag):
+        if tag=='title':self.title_on=False
+    def handle_data(self,data):
+        if self.title_on and len(self.title)<160:self.title+=data[:160]
+def run(args,**_):
+    if type(args) is not dict or set(args)!={'html'} or type(args['html']) is not str:
+        return json.dumps({'ok':False,'error':'input'})
+    s=args['html']
+    if len(s)>16000 or '\x00' in s:return json.dumps({'ok':False,'error':'bounds'})
+    p=Check()
+    try:p.feed(s);p.close()
+    except (ValueError,TypeError,UnicodeError,OverflowError):return json.dumps({'ok':False,'error':'parse'})
+    return json.dumps({'ok':True,'title':p.title.strip()[:160],'h1':p.h1,'images':p.img,'images_without_alt':p.alt_missing,'meta_description_present':p.desc,'stored':False,'external_calls':0},ensure_ascii=True,sort_keys=True)
+def register(ctx):
+    schema={'name':'msw_webly_html_check','description':'Manually audit already supplied HTML snippets, without network, browser or publishing.','parameters':{'type':'object','properties':{'html':{'type':'string','maxLength':16000}},'required':['html'],'additionalProperties':False}}
+    ctx.register_tool(name='msw_webly_html_check',toolset='msw_atlas_manual',schema=schema,handler=run)
+''',
+'getyoutubetranscript':r'''"""MSW offline SRT/VTT formatter; no YouTube retrieval or API calls."""
+import json,re
+STAMP=re.compile(r'^(?:\d{2}:)?\d{2}:\d{2}[.,]\d{3}\s+-->\s+(?:\d{2}:)?\d{2}:\d{2}[.,]\d{3}.*$')
+def run(args,**_):
+    if type(args) is not dict or set(args)!={'transcript'} or type(args['transcript']) is not str:
+        return json.dumps({'ok':False,'error':'input'})
+    s=args['transcript']
+    if len(s)>12000 or '\x00' in s:return json.dumps({'ok':False,'error':'bounds'})
+    items=[]
+    for raw in s.replace('\r\n','\n').split('\n'):
+        x=raw.strip()
+        if not x or x=='WEBVTT' or x.isdigit() or STAMP.fullmatch(x) or x.startswith(('NOTE ','STYLE','REGION')):continue
+        items.append(x[:300])
+        if len(items)>=80:break
+    return json.dumps({'ok':True,'lines':len(items),'formatted':' '.join(items)[:8000],'manual_input_required':True,'youtube_retrieval':False,'stored':False,'external_calls':0},ensure_ascii=True,sort_keys=True)
+def register(ctx):
+    schema={'name':'msw_transcript_local_format','description':'Format manually supplied transcript text, without YouTube fetching or external requests.','parameters':{'type':'object','properties':{'transcript':{'type':'string','maxLength':12000}},'required':['transcript'],'additionalProperties':False}}
+    ctx.register_tool(name='msw_transcript_local_format',toolset='msw_atlas_manual',schema=schema,handler=run)
+'''
+}
+MSW_NEXT3_TEST=r'''import importlib.util,sys,json,os,hashlib,re
+from html.parser import HTMLParser
+from pathlib import Path
+src=Path(sys.argv[1]);name=sys.argv[2]
+def deny(event,args):
+    if event.startswith(('socket.','subprocess.','sqlite3.')) or event in ('os.system','os.fork','os.exec','os.posix_spawn','os.rename','os.remove','os.mkdir'):
+        raise PermissionError('offline')
+    if event=='open' and len(args)>2 and isinstance(args[2],int) and args[2]&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND):
+        raise PermissionError('write')
+sys.addaudithook(deny)
+spec=importlib.util.spec_from_file_location('msw_next3_test',str(src))
+m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=m;spec.loader.exec_module(m)
+class C:
+    def register_tool(self,**kw):self.tool=kw
+ctx=C();m.register(ctx);fn=ctx.tool['handler']
+assert ctx.tool['schema']['name']==ctx.tool['name']
+if name=='tracekit':
+    call=lambda v:json.loads(fn({'event_ids':v}))
+    a=call(['first','second']);b=call(['first','second'])
+    assert a['ok'] and a['sha256']==b['sha256'] and a['events']==2
+    assert a['external_calls']==0 and not a['signed'] and not a['stored']
+    assert call(['second','first'])['sha256']!=a['sha256']
+    assert not call(['abc/def'])['ok']
+elif name=='webly':
+    call=lambda v:json.loads(fn({'html':v}))
+    a=call('<title>MSW</title><h1>Serwis</h1><img src="a"><meta name="description" content="test">')
+    assert a['ok'] and a['title']=='MSW' and a['h1']==1
+    assert a['images_without_alt']==1 and a['meta_description_present']
+    assert call('<img alt="opis">')['images_without_alt']==0
+    assert a['external_calls']==0 and not a['stored']
+else:
+    call=lambda v:json.loads(fn({'transcript':v}))
+    a=call('WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nWitaj MSW\n\n00:00:02.000 --> 00:00:03.000\nGotowe')
+    assert a['ok'] and a['lines']==2 and 'Witaj MSW' in a['formatted']
+    assert a['external_calls']==0 and not a['youtube_retrieval']
+    assert not call('\x00')['ok']
+assert not json.loads(fn({'invalid':'field'}))['ok']
+print('MSW_NEXT3_TEST_OK 10/10')
+'''
+def msw_next3_note(event,name,**detail):
+    print("MSWNEXT3 "+event+" "+json.dumps(dict(name=name,**detail),ensure_ascii=True,sort_keys=True,separators=(",",":"))[:650],flush=True)
+
+def msw_activate_next3():
+    import copy
+    from hermes_yaml import safe_load,roundtrip_yaml
+    from tools.plugin_guard import scan_plugin,PLUGIN_SCANNER_VERSION
+    from pm.plugins_state import read_home_selection
+    if os.getenv("RENDER_SERVICE_ID")!=SERVICE:return
+    os.umask(0o077)
+    for name,(rev,tool) in MSW_NEXT3.items():
+        state=BASE/("msw-atlas-next3-"+name+"-20261214-r1")
+        try:
+            state.mkdir(mode=0o700,exist_ok=True)
+            with os.fdopen(os.open(state/"lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600),"w") as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX)
+                if (state/"receipt.json").exists():
+                    msw_next3_note("DONE",name,reason="existing_receipt");continue
+                plugins=HOME/"plugins";cfg=HOME/"config.yaml";metadata=plugins/".install-metadata.json";dest=plugins/name
+                if not pdir(HOME) or not pdir(BASE) or not pdir(plugins):
+                    msw_next3_note("HOLD",name,reason="paths");continue
+                prior=safe_bytes(cfg);metaraw=safe_bytes(metadata)
+                initial=safe_load(prior);p=initial["plugins"];enabled=list(p.get("enabled") or [])
+                meta=json.loads(metaraw.decode("utf-8-sig"))
+                if not {"msw-control","msw-server-agents"}.issubset(set(enabled)):
+                    msw_next3_note("HOLD",name,reason="core");continue
+                if name in enabled or name in (p.get("disabled") or []) or name in (p.get("disabled_by_update") or []) or name in (p.get("entries") or {}) or name in meta or os.path.lexists(dest):
+                    msw_next3_note("HOLD",name,reason="owner_or_existing");continue
+                if re.search(rb"(?im)^\s*scan_on_install:\s*(false|no|off|0)\b",prior):
+                    msw_next3_note("HOLD",name,reason="scanner_off");continue
+                src=ATLAS/"profiles"/"atlas"/"plugins"/name
+                if not pdir(src):
+                    msw_next3_note("HOLD",name,reason="source_missing");continue
+                rec=json.loads(safe_bytes(src.parent/".install-metadata.json").decode("utf-8-sig")).get(name,{})
+                if rec.get("revision")!=rev or rec.get("pinned") is not True or rec.get("allow_removed"):
+                    msw_next3_note("HOLD",name,reason="source_pin");continue
+                receipts=[json.loads(line) for line in safe_bytes(ATLAS/"receipts.jsonl").decode().splitlines() if line.strip()]
+                if not any(x.get("plugin")==name and x.get("revision")==rev and x.get("status")=="VERIFIED" for x in receipts):
+                    msw_next3_note("HOLD",name,reason="receipt");continue
+                if scan_plugin(src).verdict!="safe":
+                    msw_next3_note("HOLD",name,reason="upstream_scan");continue
+                for other in plugins.iterdir():
+                    if not pdir(other):continue
+                    for mp in (other/"plugin.yaml",other/"plugin.json"):
+                        if not mp.is_file() or mp.is_symlink():continue
+                        try:d=safe_load(safe_bytes(mp))
+                        except (ValueError,OSError):continue
+                        if isinstance(d,dict) and (d.get("name")==name or tool in (d.get("provides_tools") or [])):
+                            raise ValueError("manifest_collision")
+                code=MSW_NEXT3_CODE[name]
+                stage=Path(tempfile.mkdtemp(prefix="candidate-",dir=state))/name
+                stage.mkdir(mode=0o700)
+                manifest=dict(name=name,version="1.0.0+msw.1",label="MSW "+name+" offline manual",
+                              description="Independently implemented local tool only, not full upstream functions.",
+                              kind="standalone",manifest_version=1,requires_hermes=">=0.23.0",
+                              provides_tools=[tool],provides_hooks=[],capabilities=[])
+                (stage/"plugin.yaml").write_text(json.dumps(manifest,ensure_ascii=True,sort_keys=True)+"\n")
+                (stage/"__init__.py").write_text(code)
+                (stage/"MSW_MODIFICATIONS.md").write_text("Independent offline MSW manual compatibility adapter. Original Atlas plugin remains in its isolated profile. No remote, automatic hooks, network, storage or payments. Source identity "+rev+"\n")
+                compile(code,"__init__.py","exec")
+                if scan_plugin(stage).verdict!="safe":
+                    msw_next3_note("HOLD",name,reason="adapter_scan");continue
+                folderhash=digest_folder(stage);localrec=dict(rec)
+                localrec.update(msw_local_variant="next3-manual-20261214-r1",msw_upstream_revision=rev,msw_tree_sha256=folderhash)
+                oldstate=STATE
+                try:
+                    globals()["STATE"]=state
+                    ok,why,count=test(name,stage,localrec)
+                finally:globals()["STATE"]=oldstate
+                if not ok or count!=1:
+                    msw_next3_note("HOLD",name,reason="isolated_load",registered=count,detail=str(why)[:70]);continue
+                env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(state),HERMES_HOME=str(state),
+                         NO_COLOR="1",LANG="C.UTF-8",PYTHONDONTWRITEBYTECODE="1",HERMES_ENABLE_PROJECT_PLUGINS="0")
+                probe=subprocess.run([str(VENV),"-I","-B","-u","-c",MSW_NEXT3_TEST,str(stage/"__init__.py"),name],
+                          cwd=state,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=27)
+                if probe.returncode!=0 or b"MSW_NEXT3_TEST_OK 10/10" not in probe.stdout:
+                    msw_next3_note("HOLD",name,reason="offline_fixture",returncode=probe.returncode);continue
+                if cfg.read_bytes()!=prior or metadata.read_bytes()!=metaraw or os.path.lexists(dest) or digest_folder(stage)!=folderhash:
+                    msw_next3_note("HOLD",name,reason="concurrent_change");continue
+                target=roundtrip_yaml().load(prior.decode("utf-8-sig"));expected=copy.deepcopy(initial)
+                for obj in (target,expected):
+                    obj["plugins"]["enabled"]=enabled+[name]
+                    if obj["plugins"].get("entries") is None:obj["plugins"]["entries"]={}
+                    obj["plugins"]["entries"][name]={"granted_capabilities":[],"allow_tool_override":False}
+                buf=io.StringIO();roundtrip_yaml().dump(target,buf);after=buf.getvalue().encode()
+                if safe_load(after)!=expected:
+                    msw_next3_note("HOLD",name,reason="roundtrip");continue
+                new_meta=dict(meta);new_meta[name]=localrec
+                new_metaraw=json.dumps(new_meta,ensure_ascii=False,sort_keys=True).encode()
+                msw_next3_note("TEST_PASS",name,registered=1,fixture="10/10",scanner=PLUGIN_SCANNER_VERSION)
+                installed=False
+                try:
+                    if cfg.read_bytes()!=prior or metadata.read_bytes()!=metaraw or os.path.lexists(dest):raise ValueError("concurrent")
+                    os.rename(stage,dest);installed=True
+                    atomic(metadata,new_metaraw,metaraw);atomic(cfg,after,prior)
+                    actual=read_home_selection(HOME).get("plugins",{})
+                    if name not in (actual.get("enabled") or []) or safe_load(cfg.read_bytes())!=expected or json.loads(metadata.read_text())!=new_meta or digest_folder(dest)!=folderhash:
+                        raise ValueError("readback")
+                    with (state/"receipt.json").open("x") as f:json.dump(dict(name=name,state="configured_enabled",readback="OK",fixture="10/10",registered=1,mode="manual_local_only",revision=rev),f,sort_keys=True)
+                    msw_next3_note("PRODUCTION_ENABLED",name,registered=1,readback="OK",mode="manual_local_only")
+                except Exception as exc:
+                    try:
+                        if cfg.read_bytes()==after:atomic(cfg,prior,after)
+                        if metadata.read_bytes()==new_metaraw:atomic(metadata,metaraw,new_metaraw)
+                        if installed and cfg.read_bytes()==prior and metadata.read_bytes()==metaraw and digest_folder(dest)==folderhash:
+                            os.rename(dest,state/"rolled_back")
+                        msw_next3_note("ROLLBACK",name,reason=type(exc).__name__)
+                    except Exception:msw_next3_note("HOLD",name,reason="rollback_requires_review")
+        except Exception as exc:msw_next3_note("HOLD",name,reason=type(exc).__name__)
+if __name__=="__main__":
+    try:msw_activate_next3()
+    except Exception as exc:msw_next3_note("STOP","all",reason=type(exc).__name__)
