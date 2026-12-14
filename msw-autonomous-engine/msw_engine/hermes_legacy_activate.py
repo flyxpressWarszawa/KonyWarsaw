@@ -1939,3 +1939,24 @@ def _activate_toolaria_locked():
 if __name__=="__main__":
     try:activate_toolaria()
     except Exception as exc:tla_note("STOP",reason=type(exc).__name__)
+
+
+# MSWMEMLOCK controlled admission: pinned Atlas source, no paid services or downloads.
+# This runs after the other idempotent activation jobs and keeps their receipts intact.
+if __name__ == "__main__":
+    try:
+        from importlib.util import module_from_spec as _msw_module_from_spec
+        from importlib.util import spec_from_file_location as _msw_spec_from_file_location
+        _mem_src = Path(__file__).resolve().with_name("hermes_memlock_activate.py")
+        if _mem_src.is_file() and not _mem_src.is_symlink():
+            _mem_spec = _msw_spec_from_file_location("msw_memlock_activation_once",_mem_src)
+            if _mem_spec is None or _mem_spec.loader is None:
+                print("MSWMEMLOCK HOLD helper_loader",flush=True)
+            else:
+                _mem_mod = _msw_module_from_spec(_mem_spec)
+                _mem_spec.loader.exec_module(_mem_mod)
+                _mem_mod.run_once()
+        else:
+            print("MSWMEMLOCK HOLD source_missing",flush=True)
+    except Exception as _mem_error:
+        print("MSWMEMLOCK STOP",type(_mem_error).__name__,flush=True)
