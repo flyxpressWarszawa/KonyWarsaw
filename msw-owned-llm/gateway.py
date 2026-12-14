@@ -214,8 +214,7 @@ class ModelRuntime:
                         return {'text':json.dumps({'category':hint},separators=(',',':')),
                             'category':hint,'classification_source':'msw_rules_after_model_disagreement',
                             'model_invoked':True,'review_required':True,
-                            'classification_verified':False,'actions_executed':False,
-                            'tokens_generated':0,'prompt_tokens':0,'elapsed_ms':0}
+                            'classification_verified':False,'actions_executed':False}
                     raise Fault('triage_needs_review',422) from None
                 raise Fault('triage_invalid_output',422) from None
         finally:
