@@ -3220,7 +3220,7 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
 if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
     try:
         _version_preflight=Path(__file__).with_name("msw_atlas_version_preflight.py")
-        if _version_preflight.is_file() and not _version_preflight.is_symlink() and inbox_blob(safe_bytes(_version_preflight,limit=30000))=="861fa6f57391422e06d9d6eeaab05eaccf0c1c40":
+        if _version_preflight.is_file() and not _version_preflight.is_symlink() and inbox_blob(safe_bytes(_version_preflight,limit=30000))=="38aa6a11a3521871e47e729c7737610e316ab948":
             _version_env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(BASE),LANG="C.UTF-8",PYTHONNOUSERSITE="1",PYTHONDONTWRITEBYTECODE="1",HERMES_ENABLE_PROJECT_PLUGINS="0",RENDER_SERVICE_ID=SERVICE)
             _version_run=subprocess.run([sys.executable,"-I","-B","-u",str(_version_preflight)],env=_version_env,stdin=subprocess.DEVNULL,timeout=240,check=False)
             print("MSWATLASVERSION_DRIVER",json.dumps({"exit":_version_run.returncode}),flush=True)
