@@ -2931,7 +2931,7 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
 
 # MSW bundled discovery and native security-guidance admission. No new packages.
 BUNDLE_STATE=BASE/"msw-native-bundled-audit-20261214-r1"
-BUNDLE_PINS={"plugin.yaml":"0224a28029806e272d26670eeb7acf5bd56b7010","__init__.py":"e3c5645248695c5ed17aafee90ad4fa02df242ee","patterns.py":"b1403264b5e5b8365c7b08103e9eb6c52ac34bfe","LICENSE":"d645695673349e3947e8e5ae42332d0ac3164cd7"}
+BUNDLE_PINS={"plugin.yaml":"0224a28029806e272d26670eeb7acf5bd56b7010","__init__.py":"e3c5645248695c5ed17aafee90ad4fa02df242ee","patterns.py":"b1403264b5e5b8365c7b08103e9eb6c52ac34bfe","LICENSE":"d645695673349e3947e8e5ae42332d0ac3164cd7","README.md":"ca5a8e367180c9f34841909fe662ededb827da94","NOTICE":"cb5067c3d085089aec61cdc06d8f29c274df410f"}
 BUNDLE_FIXTURE=r'''import importlib.util,json,logging,os,re,sys,typing
 from pathlib import Path
 src=Path(sys.argv[1]).resolve()
@@ -3039,7 +3039,7 @@ def msw_audit_and_admit_bundled():
             if report.verdict!="caution" or any(f.severity=="critical" for f in report.findings):
                 return bundled_note("HOLD",name=name,reason="source_scanner",verdict=report.verdict)
             # Refuse any additional source, executable, asset or committed
-            # bytecode. The four exact files were reviewed independently.
+            # bytecode. The six exact files, including README and NOTICE, were reviewed independently.
             actual_files=set()
             for item in src.rglob("*"):
                 if item.is_symlink():return bundled_note("HOLD",name=name,reason="source_symlink")
