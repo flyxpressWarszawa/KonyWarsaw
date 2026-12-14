@@ -1,0 +1,253 @@
+"""Session-scoped calls to the pinned companion. The model never sees a credential or the page."""
+import asyncio
+import hashlib
+import json
+import re
+import secrets
+import time
+import unicodedata
+import central
+import intents
+
+# Only these actions can be chosen without a second human turn. The extension
+# independently enforces its ownership, tab, field and approval rules throughout.
+AUTO={'tab_list','tab_snapshot','tab_scroll','tab_scroll_to','browser_context_status',
+      'browser_control_status','browser_event_log','browser_context_journal',
+      'browser_text_utility','browser_get_context'}
+HELP=('Wybierz stronę na górze i kliknij „Odczytaj kartę”. W czacie wpisz np. '
+      '„Pokaż listę kart”, „Odczytaj kartę”, „Przewiń w dół” lub „Kliknij @e1”. '
+      'Polecenie „AI: …” zleca wybór narzędzia Qwenowi. „Sterowanie” udostępnia pełną listę '
+      'i pozwala wstawić gotowe polecenie. Zmiany wymagają potwierdzenia w tej rozmowie.')
+ATTACH='Wybierz stronę na górze panelu i naciśnij „Odczytaj kartę”. Potem ponów polecenie w tej samej rozmowie.'
+GUIDE={
+ 'tab_list':'lista kart', 'tab_snapshot':'odczyt strony', 'tab_scroll':'przewijanie',
+ 'tab_screenshot':'zrzut ekranu','tab_navigate':'przejście do adresu',
+ 'tab_create':'nowa karta','tab_group':'grupowanie','tab_ungroup':'rozgrupowanie',
+ 'browser_text_utility':'obróbka tekstu','browser_control_status':'stan sterowania',
+ 'browser_context_status':'stan kontekstu','browser_context_journal':'historia kontekstu',
+ 'browser_event_log':'dziennik zdarzeń','browser_clear_context':'usuń kontekst',
+ 'browser_get_context':'pobierz kontekst','tab_back':'wstecz','tab_close':'zamknij kartę',
+ 'tab_scroll_to':'przewiń do elementu','tab_drag':'przeciągnij','tab_select':'wybór opcji',
+ 'tab_hover':'wskaż','tab_activate':'uaktywnij','tab_batch':'seria działań',
+ 'tab_click':'kliknij','tab_fill':'wypełnij pole','tab_type':'wpisz tekst','tab_press':'klawisz'
+}
+CONFIRM=re.compile(r'(?i)(potwierdzam|zatwierdzam|anuluj)\s+([0-9a-f]{6})[.!]?')
+MODEL=re.compile(r'(?i)^(?:AI|Qwen|Agent)\s*:\s*(.+)$',re.S)
+BASE_ID=re.compile(r'(?<![a-zA-Z0-9_])(?:tab|browser)_[a-z_]+(?![a-zA-Z0-9_])')
+LINKED=re.compile(r'(?i)\b(?:kart(?:a|y|ę|e|ach|ami|ą)?|stron(?:a|y|ę|ie|ą)|przeglądar\w+|przegladar\w+|sterowani\w+|kontekst\w*|ekran\w*|zakład\w+)\b')
+META=re.compile(r'(?i)\b(?:instal\w*|wdro[żz]\w*|renderze|zainstal\w*|uprawnie\w*|serwer\w*|wys[ły]\w*|op[łl]a[cć]\w*|kup\w*|p[łl]atno\w*)\b')
+SAFE_DEFAULT={'tab_list','tab_snapshot','browser_control_status','browser_context_status'}
+class Refusal(Exception):
+    pass
+
+def fold(s):
+    return ''.join(c for c in unicodedata.normalize('NFKD',s.lower().replace('ł','l')) if not unicodedata.combining(c))
+
+def fenced(text,limit=2400):
+    text=str(text).replace(chr(96),'ˋ')
+    text=''.join(c for c in text if c in '\n\t' or not unicodedata.category(c).startswith('C'))
+    text=text[:limit]+(' …' if len(text)>limit else '')
+    return '\n\n' + chr(96)*3 + 'text\n' + text + '\n' + chr(96)*3
+
+def compact(value):
+    return json.dumps(value,ensure_ascii=False,separators=(',',':'))
+
+def target(turn):
+    c=turn.get('browser_control')
+    if (not isinstance(c,dict) or c.get('route')!='extension-controller'
+        or c.get('availability')!='available' or c.get('state')!='ready'
+        or c.get('lease_owned') is not True or type(c.get('tab_id')) is not int or c['tab_id']<=0):
+        return None
+    return c
+
+def binding(c):
+    if not c:return ''
+    value=[c.get(k) for k in ('controller_id','tab_id','document_generation','url','frame_id')]
+    return hashlib.sha256(compact(value).encode()).hexdigest()
+
+def safe_result(v,secret):
+    if isinstance(v,dict):
+        return {k:safe_result(x,secret) for k,x in v.items() if not re.search(
+            r'(?i)(?:key|token|secret|cookie|authorization|^dataurl$|password|^headers|_path|credential|^media$|^html$)',k)}
+    if isinstance(v,list):return [safe_result(x,secret) for x in v[:60]]
+    if isinstance(v,str):
+        s=re.sub(r'(https?://[^\s?#]+)[?#][^\s]*',r'\1',v.replace(secret,'[ukryto]'))
+        s=re.sub(r'(?i)(?:bearer\s+|sk-|gh[pousr]_|github_pat_)[a-z0-9._-]{8,}','[ukryto]',s)
+        return s[:5000]
+    return v
+
+def outcome(tool,result,secret):
+    if isinstance(result,dict):
+        if (result.get('success') is False or result.get('ok') is False or result.get('error')
+                or result.get('status') in ('error','rejected','denied','failed')):
+            code=str(result.get('code') or result.get('error') or 'odmowa')
+            if code in ('no_browser','target_not_attached','lease_not_owned','target_unavailable'):raise Refusal(ATTACH)
+            if code in ('timeout','cancelled','browser_unavailable'):
+                raise Refusal('Nie mam potwierdzenia. Sprawdź stan karty przed ponownym wysłaniem.')
+            if not re.fullmatch('[a-z0-9_]{1,54}',code):code='odmowa'
+            raise Refusal('Narzędzie odmówiło wykonania ('+code+').')
+        if tool=='tab_screenshot':
+            if not str(result.get('dataUrl','')).startswith('data:image/png;base64,'):raise Refusal('Brak obrazu.')
+            return 'Zrzut jest dostępny przez dwie minuty w panelu „Sterowanie” pod przyciskiem „Pokaż zrzut”.'
+        if tool=='tab_scroll':
+            return 'Przeglądarka potwierdziła polecenie przewinięcia.'
+        if tool=='tab_snapshot':
+            for key in ['snapshot','text','content']:
+                if isinstance(result.get(key),str) and result[key]:
+                    result=result[key];break
+    if result is None or result is False:raise Refusal('Brak potwierdzenia z przeglądarki.')
+    visible=safe_result(result,secret)
+    return fenced(visible if isinstance(visible,str) else json.dumps(visible,ensure_ascii=False,indent=2))
+
+class BrowserAgent:
+    def __init__(self,ctx,slots,invoke,validate):
+        self.ctx=ctx
+        self.slots=slots
+        self.invoke=invoke
+        self.validate=validate
+        self.pending={}
+        self.images={}
+        if set(ctx.schemas)!=set(GUIDE):raise RuntimeError('Unexpected companion tool inventory')
+
+    async def choose(self,prompt,precise):
+        # The planner only receives this user instruction, never browser output,
+        # previous model responses, browser context, tokens, or tool results.
+        if len(prompt)>1200:raise Refusal('Skróć polecenie AI do 1200 znaków.')
+        if precise and len(precise)>1:
+            return precise,'Polecenie wieloetapowe'
+        choices=sorted(self.ctx.schemas)
+        if precise:
+            choices=sorted({precise[0][0],'tab_snapshot','tab_list','tab_scroll','browser_control_status'})
+            if prompt.startswith('/tool '):
+                prompt=GUIDE[precise[0][0]]
+            else:
+                prompt=re.sub(r'https?://\S+','[adres]',prompt)
+        elif re.search(r'(?i)(?:pokaż|pokaz|sprawdź|sprawdz|które|ktore|jakie|odczytaj|wypisz|widzi|wyświetl)',prompt):
+            choices=sorted(SAFE_DEFAULT|{'tab_screenshot','browser_context_journal','browser_event_log'})
+        menu='\n'.join(GUIDE[n]+' = '+n for n in choices)
+        msg=('Klasyfikacja tekstu. Zwróć wyłącznie jeden identyfikator z tabeli lub NONE.\n'
+             +menu+'\nTekst do klasyfikacji: '+prompt+'\nIdentyfikator:')
+        try:
+            result=await central.infer([{'role':'user','content':msg}])
+        except Exception:
+            raise Refusal('Nie uzyskałem decyzji Qwena. Możesz użyć polecenia bez prefiksu AI.')
+        selected=set(BASE_ID.findall(result.lower()))
+        if len(selected)!=1 or not selected.issubset(choices):
+            if precise:return precise,'Polecenie bezpośrednie po niejednoznacznym wyborze AI'
+            raise Refusal('Qwen nie wskazał jednego narzędzia. Podaj czynność i cel, np. „Pokaż listę kart”.')
+        name=selected.pop()
+        if precise:
+            if name==precise[0][0]:return precise,'Wybór Qwena'
+            return precise,'Polecenie bezpośrednie po rozbieżnym wyborze AI'
+        if name in SAFE_DEFAULT:
+            return [(name,{})],'Wybór Qwena'
+        # Reject invented URLs, fields, typed text, refs, tab IDs and other arguments.
+        if name in ('tab_back','tab_screenshot','tab_close','tab_activate','browser_clear_context'):
+            return [(name,{})],'Propozycja Qwena'
+        if name=='tab_scroll':
+            s=fold(prompt)
+            for word,direction in [('dol','down'),('gor','up'),('lewo','left'),('prawo','right')]:
+                if word in s:return [(name,{'direction':direction})],'Wybór Qwena'
+        raise Refusal('Qwen wskazał '+name+'. Uzupełnij dokładne argumenty w „Sterowanie” i wybierz „Wstaw do czatu”.')
+
+    def prepare(self,plan,c):
+        if not isinstance(plan,list) or not 1<=len(plan)<=5:raise Refusal('Wybierz od jednej do pięciu czynności.')
+        out=[]
+        for tool,args in plan:
+            if tool not in self.ctx.schemas or not isinstance(args,dict):raise Refusal('Nieznane narzędzie lub parametry.')
+            args=dict(args)
+            schema=self.ctx.schemas[tool]['parameters']
+            if tool.startswith('tab_'):
+                if not c:raise Refusal(ATTACH)
+                if 'tab_id' in schema.get('properties',{}):
+                    if args.get('tab_id',c['tab_id'])!=c['tab_id'] and tool not in ('tab_activate','tab_close'):
+                        raise Refusal('Ta karta nie jest celem bieżącej rozmowy.')
+                    args.setdefault('tab_id',c['tab_id'])
+            if tool=='tab_batch' and len(args.get('actions') or [])>8:
+                raise Refusal('Podziel serię na najwyżej osiem działań.')
+            if len(plan)>1 and tool not in AUTO:raise Refusal('Polecenia zmieniające stronę wysyłaj pojedynczo.')
+            self.validate(schema,args)
+            out.append((tool,args))
+        return out
+
+    async def route(self,sid,prompt,turn,request):
+        try:
+            return await self._route(sid,prompt,turn,request)
+        except Refusal as e:return str(e)
+        except Exception as e:
+            print('MSW-ACTION rejected',type(e).__name__)
+            return 'Brak potwierdzenia wykonania. Sprawdź kartę i argumenty narzędzia, zanim ponowisz operację.'
+
+    async def _route(self,sid,prompt,turn,request):
+        c=target(turn)
+        source='Polecenie bezpośrednie'
+        confirm=CONFIRM.fullmatch(prompt)
+        old=self.pending.pop(sid,None)
+        if confirm:
+            if not old or old[0]!=confirm[2].lower() or old[1]<time.monotonic():
+                raise Refusal('Potwierdzenie wygasło lub nie dotyczy tej rozmowy. Niczego nie uruchomiłem.')
+            if confirm[1].lower()=='anuluj':return 'Anulowano. Niczego nie uruchomiłem.'
+            if old[2]!=binding(c):raise Refusal('Karta lub dokument zmieniły się. Zleć czynność ponownie.')
+            plan=old[3]
+            source='Zatwierdzone polecenie'
+        else:
+            if fold(prompt).strip(' .!?') in ('narzedzia','pomoc przegladarki','pomoc narzedzi','jak sterowac przegladarka'):
+                return HELP
+            forced=MODEL.match(prompt)
+            text=forced[1].strip() if forced else prompt
+            if re.match(r'(?i)^(?:narz[eę]dzie|!tool)\s+',text):
+                text='/tool '+text.split(None,1)[1]
+            try:
+                plan=intents.parse(text)
+            except ValueError as exc:
+                if not forced or text.startswith('/tool '):return 'Nie uruchomiłem narzędzia. '+str(exc)[:230]
+                plan=None
+            unknown=not plan and LINKED.search(text) and re.search(r'(?i)^(?:hermes(?:ie)?[, ]+)?(?:sprawdź|sprawdz|ustal|pokaż|pokaz|odczytaj|wyświetl|wypisz|zobacz)\b',text)
+            if forced or unknown:
+                if not plan and META.search(text):return 'Model nie ma dostępu wykonawczego do serwera, instalatora ani wysyłki. Nie uruchomiłem żadnego narzędzia.'
+                if not plan and not LINKED.search(text) and not BASE_ID.search(text):
+                    return 'Podaj, co mam zrobić w przeglądarce. '+HELP
+                plan,source=await self.choose(text,plan)
+            if not plan:
+                if text.startswith('/tool '):return HELP
+                if META.search(text) and re.search(r'(?i)(?:zainstal|instalac|wdro[żz]|uruchom|opublikuj|wyślij|wyslij|renderze)',text):
+                    return 'Ten czat obsługuje narzędzia przeglądarki. Nie ma dostępu do wdrożeń na serwerze i nie potwierdza instalacji. Niczego nie wykonałem.'
+                return None
+            plan=self.prepare(plan,c)
+            if any(t not in AUTO for t,a in plan):
+                if len(compact(plan))>2700:raise Refusal('Podziel działanie na krótsze kroki, żeby sprawdzić pełną treść przed potwierdzeniem.')
+                code=secrets.token_hex(3)
+                self.pending[sid]=(code,time.monotonic()+120,binding(c),plan)
+                desc='\n'.join(t+' '+compact(a) for t,a in plan)
+                return ('Czekam na zgodę. Sprawdź operację i kartę.'+fenced(desc,2800)+
+                    '\n\nW ciągu dwóch minut wpisz **Potwierdzam '+code+'** albo **Anuluj '+code+'**. '
+                    'Rozszerzenie może też poprosić o zgodę na stronie.')
+        if self.slots.locked():raise Refusal('Sterowanie jest zajęte. Poczekaj na zakończenie operacji.')
+        results=[]
+        async with self.slots:
+            for tool,args in plan:
+                if request.transport is None or request.transport.is_closing():
+                    raise Refusal('Rozmowa przerwana. Sprawdź kartę przed ponowieniem.')
+                start=time.monotonic()
+                try:
+                    value=await asyncio.to_thread(self.invoke,sid,tool,args)
+                    text=outcome(tool,value,self.ctx._bearer[7:].decode())
+                    if tool=='tab_screenshot':
+                        self.images.clear()
+                        self.images[sid]=(time.monotonic()+120,value['dataUrl'])
+                        asyncio.get_running_loop().call_later(121,self.expire)
+                except Refusal as exc:
+                    print('MSW-ACTION refused',tool)
+                    results.append('**'+tool+'** · '+str(exc))
+                    break
+                except Exception as exc:
+                    print('MSW-ACTION stopped',tool,type(exc).__name__)
+                    results.append('**'+tool+'** · Nie uzyskałem potwierdzenia. Sprawdź stan przed ponowieniem.')
+                    break
+                took=round((time.monotonic()-start)*1000)
+                print('MSW-ACTION ok',tool,took,'ms', 'model' if source=='Wybór Qwena' else 'direct')
+                results.append('**'+tool+'** · potwierdzone przez wtyczkę · '+str(took)+' ms\n'+text)
+        return source+'\n\n'+'\n\n'.join(results)
+
+    def expire(self):
+        self.images={sid:x for sid,x in self.images.items() if x[0]>time.monotonic()}

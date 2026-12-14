@@ -88,6 +88,7 @@ async def main():
             print('Advanced tool response',message[:90])
             raise RuntimeError('Advanced tools failed')
         print('27 local tool forms ready, real snapshot via advanced tools OK')
+        await check_chat.actions(server,panel,page,evaluate)
         await runner.cleanup()
     finally:
         await server.cleanup(None)

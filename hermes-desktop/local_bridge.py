@@ -283,7 +283,12 @@ def _application(token, extension_id, directory, plugin):
     async def sessions(request):
         if request.method == 'POST':
             if request.can_read_body:
-                await _body(request)  # Never store request text, client IDs or instructions.
+                data=await _body(request)
+                if data.get('msw_materialize') is True:
+                    sid=data.get('id')
+                    if not isinstance(sid,str) or not chat_api.DRAFT.fullmatch(sid):
+                        raise web.HTTPBadRequest()
+                    return web.json_response({'session':ctx.get_session(sid) or ctx.create(sid)})
             return web.json_response({'session':ctx.create()}, status=201)
         rows = list(ctx.sessions.values())[::-1]
         try:
@@ -352,6 +357,16 @@ def _application(token, extension_id, directory, plugin):
         if tool=='tab_screenshot' and not failed:
             return _inline_png(directory,before,result)
         return result
+
+    from browser_agent import BrowserAgent
+    chat.agent=BrowserAgent(ctx,slots,invoke,_validate)
+
+    async def shot(request):
+        chat.agent.expire()
+        sid=request.match_info['sid']
+        if not ctx.get_session(sid) or sid not in chat.agent.images:
+            raise web.HTTPNotFound()
+        return web.json_response({'dataUrl':chat.agent.images[sid][1]})
 
     async def tools(request):
         if request.method=='GET':
@@ -442,6 +457,7 @@ def _application(token, extension_id, directory, plugin):
     app.router.add_get(status.ROUTE_PATH, native_status)
     app.router.add_post(register_path, register)
     app.router.add_get(ws_path, native_ws, allow_head=False)
+    app.router.add_get('/msw/chat-shot/{sid}',shot,allow_head=False)
     app.router.add_post('/msw/read', read)
     app.router.add_get('/msw/tools',tools,allow_head=False)
     app.router.add_post('/msw/tools',tools)

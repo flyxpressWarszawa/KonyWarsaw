@@ -72,6 +72,17 @@ await startMSW({els,addMessage,remember:record=>messages.push(record),clear:()=>
     b=main.index('async function detachBrowserControl()',a)
     check(main[a:b].count('await activeTab()')==3)
     main=main[:a]+main[a:b].replace('await activeTab()', '(isAttachedPanelResidency() ? await resolveAttachedPanelOwnerTab() : await activeTab())')+main[b:]
+    prepare='    const browserControl = await resolveBrowserControlForTurn({ context, scope: turnContextScope, sessionId: runSessionId });'
+    check(main.count(prepare)==1)
+    main=main.replace(prepare,"""    if(settings.browserControlEnabled && settings.gatewayUrl.replace(/[/]$/,'')==='http://127.0.0.1:8642'
+        && /^hermes-browser-extension-[0-9]{14}-[0-9a-f]{6}$/.test(runSessionId)){
+      const ready=await apiFetch('/api/sessions',{method:'POST',body:JSON.stringify({msw_materialize:true,id:runSessionId})});
+      if(!ready.ok)throw Error('Nie udało się przypisać karty do rozmowy.');
+    }
+"""+prepare)
+    ui=dest/'lib/browser-control-ui.mjs'
+    ui.write_text(ui.read_text().replace('autoOpen: background,','autoOpen: true,')
+        .replace("autoOpenKey: background ? String(pendingApproval.approvalId || '') : '',","autoOpenKey: String(pendingApproval.approvalId || ''),"))
     main+="""
 import {mountDesktopTools} from './msw-tools.mjs';
 await mountDesktopTools({get:()=>settings,

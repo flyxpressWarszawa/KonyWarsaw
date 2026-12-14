@@ -25,8 +25,8 @@ export async function mountDesktopTools({get,attach,stop,status,api,open}) {
   const pinned=Number(new URLSearchParams(location.search).get('tabId'))||0;
   const web=t=>/^https?:\/\//i.test(t?.url||'')&&!!t.id;
   const linked=local()&&await fetch('http://127.0.0.1:8642/health',{redirect:'error'}).then(r=>r.json()).then(x=>x.chat===true).catch(()=>false);
-  const label=linked?'Qwen MSW · tylko tekst':'Narzędzia lokalne · bez czatu AI';
-  q('#state').title=linked?'Model widzi wpisaną wiadomość i do czterech ostatnich wymian. Strony oraz załączniki pozostają na pulpicie.':'';
+  const label=linked?'Qwen MSW · 27 narzędzi':'Narzędzia lokalne · bez czatu AI';
+  q('#state').title=linked?'Wpisz „Narzędzia” w czacie. Qwen może wybrać narzędzie. Treść strony i wynik polecenia pozostają na pulpicie.':'';
   let active=false;
   const refresh=async()=>{
     const saved=Number(tabs.value)||pinned;
@@ -72,7 +72,7 @@ export async function mountDesktopTools({get,attach,stop,status,api,open}) {
     if(!after?.leasedTabIds?.includes(id)||!after.connected)throw Error('Nie udało się podłączyć karty. '+(after?.lastConnectFailure?.reason||(after?.connected?'Brak przypisania':'Brak połączenia')));
     if(after.leasedTabIds.length!==1)throw Error('Wybierz jedną kartę do sterowania.');
     active=true;
-    q('#state').textContent=linked?'Karta · Qwen (tylko tekst)':'Karta podłączona · bez czatu AI';
+    q('#state').textContent=linked?'Qwen · karta podłączona':'Karta podłączona · bez czatu AI';
     if(tool==='tab_click'||tool==='tab_type')pane.hidden=true;
     const r=await api('/msw/read',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:get().sessionId,tool,...extra})});
     if(!r.ok){const d=await r.json().catch(()=>({}));throw Error('Błąd narzędzia ('+r.status+'). '+(d.error||'Sprawdź kartę.'))}
@@ -118,11 +118,40 @@ export async function mountDesktopTools({get,attach,stop,status,api,open}) {
     key:'Klawisz',modifiers:'Klawisze dodatkowe',direction:'Kierunek',amount:'Piksele',value:'Wartość'};
   const row=document.createElement('section');
   row.id='advanced';row.style.marginTop='10px';
-  row.innerHTML='<select id="tools" aria-label="Narzędzia wtyczki"><option value="">Wszystkie narzędzia</option></select><section id="fields"></section><button id="run" hidden>Wykonaj</button>';
+  row.innerHTML='<select id="tools" aria-label="Narzędzia wtyczki"><option value="">Wszystkie narzędzia</option></select><section id="fields"></section><button id="run" hidden>Wykonaj</button><button id="insert" hidden>Wstaw do czatu</button><button id="example">Przykład AI</button><button id="shot">Pokaż zrzut</button>';
   const pic=document.createElement('img');
   pic.style.maxWidth='100%';pic.alt='Zrzut podłączonej karty';pic.hidden=true;
   output.before(row);output.after(pic);
   const pick=q('#tools'),fields=q('#fields'),launch=q('#run');
+  const fill=text=>{
+    if(!local())return;
+    const box=document.querySelector('#promptInput');
+    if(!box||box.value.trim())return show('Dokończ najpierw wiadomość w czacie.');
+    pane.hidden=true;
+    box.value=text;
+    box.dispatchEvent(new Event('input',{bubbles:true}));
+    box.focus();
+  };
+  document.querySelector('#composer').addEventListener('submit',e=>{
+    if(!local())return;
+    if(pinned&&tabs.value&&Number(tabs.value)!==pinned){
+      e.preventDefault();e.stopImmediatePropagation();
+      return show('Wybrano inną kartę. Użyj „Odczytaj kartę”, żeby ją podłączyć.');
+    }
+    pane.hidden=true;
+  },{capture:true});
+  q('#example').onclick=()=>fill('AI: Pokaż listę kart');
+  q('#shot').onclick=async()=>{
+    if(!local())return;
+    try{
+      const res=await api('/msw/chat-shot/'+encodeURIComponent(get().sessionId));
+      if(!res.ok)throw Error();
+      const v=await res.json();
+      if(!v.dataUrl?.startsWith('data:image/png;base64,'))throw Error();
+      show('Zrzut karty');pic.src=v.dataUrl;pic.hidden=false;
+      setTimeout(()=>{if(pic.getAttribute('src')===v.dataUrl){pic.hidden=true;pic.removeAttribute('src')}},120000);
+    }catch{show('W tej rozmowie nie ma aktualnego zrzutu. Wpisz „Zrób zrzut ekranu”.')}
+  };
   let schemas=[];
   const fillTools=async()=>{
     row.hidden=!local();
@@ -137,7 +166,7 @@ export async function mountDesktopTools({get,attach,stop,status,api,open}) {
   };
   const inputs=new Map();
   pick.onchange=()=>{
-    inputs.clear();fields.replaceChildren();launch.hidden=!pick.value;
+    inputs.clear();fields.replaceChildren();q('#insert').hidden=launch.hidden=!pick.value;
     if(!pick.value)return;
     const schema=schemas.find(s=>s.name===pick.value);
     for(const [key,p] of Object.entries(schema.parameters.properties||{})){
@@ -160,7 +189,7 @@ export async function mountDesktopTools({get,attach,stop,status,api,open}) {
       inputs.set(key,{p,input});wrap.append(input);fields.append(wrap);
     }
   };
-  launch.onclick=async()=>{
+  const perform=async(fromChat)=>{
     const tool=pick.value;
     if(!tool||!local()||launch.disabled)return;
     const args={};
@@ -175,6 +204,7 @@ export async function mountDesktopTools({get,attach,stop,status,api,open}) {
         else if(p.type==='array')args[key]=s.split(',').map(v=>key==='tab_ids'?Number(v):v.trim());
         else args[key]=s;
       }
+      if(fromChat){fill('Narzędzie '+tool+' '+JSON.stringify(args));return}
       if(tool.startsWith('tab_')){
         const state=await status();
         if(!state?.connected||!state.leasedTabIds?.length)throw Error('Najpierw wybierz kartę i wciśnij „Odczytaj kartę”.');
@@ -193,6 +223,8 @@ export async function mountDesktopTools({get,attach,stop,status,api,open}) {
     }catch(e){show(e instanceof SyntaxError?'Sprawdź format JSON listy akcji.':e.message)}
     finally{launch.disabled=false}
   };
+  launch.onclick=()=>perform(false);
+  q('#insert').onclick=()=>perform(true);
   void fillTools().catch(()=>{row.hidden=true});
   const raw=sessionStorage.getItem('mswRead');
   sessionStorage.removeItem('mswRead');

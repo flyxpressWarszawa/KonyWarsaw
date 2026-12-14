@@ -42,3 +42,47 @@ async def test(server, panel):
             raise RuntimeError('Unexpected data sent by browser chat adapter')
         await asyncio.sleep(.5)
         print('Native Chromium composer and text-only SSE response OK with in-process test model')
+
+
+async def actions(server,panel,page,evaluate):
+    import json, re
+    if server.SECRET != 'test-only-' + 'x'*32:
+        raise RuntimeError('Isolated test only')
+    calls=[]
+    async def fixture(messages):
+        calls.append(messages)
+        return 'tab_snapshot'
+    async def send(prompt,marker):
+        await asyncio.sleep(.8)
+        state=await evaluate(panel,"""(()=>{
+          const box=document.querySelector('#promptInput');
+          if(!box||box.disabled)return false;
+          box.value="""+json.dumps(prompt)+""";
+          box.dispatchEvent(new Event('input',{bubbles:true}));
+          document.querySelector('#composer').requestSubmit();return true;
+        })()""")
+        if not state:raise RuntimeError('Composer not ready')
+        for _ in range(50):
+            await asyncio.sleep(.3)
+            v=await evaluate(panel,"document.querySelector('#messages')?.innerText") or ''
+            if marker in v:return v
+        print('Isolated chat response',v[-380:])
+        raise RuntimeError('Missing chat receipt '+marker)
+    with patch.object(central,'configured',return_value=True),patch.object(central,'infer',fixture):
+        v=await send('AI: Odczytaj kartę','potwierdzone przez wtyczkę')
+        if 'tab_snapshot' not in v or 'Wybór Qwena' not in v or not any(
+                i in v for i in ('Rzeka Testowa','Serwis testowy','Koniec')):
+            print('Isolated read',v[-360:])
+            raise RuntimeError('Missing fixture')
+        print('Native agent chat to real companion snapshot OK with test classifier')
+        await send('Przewiń w górę o 5000 pikseli','tab_scroll')
+        await asyncio.sleep(.5)
+        if not await evaluate(page,'scrollY===0'):raise RuntimeError('Chat scroll did not move page')
+        v=await send('Kliknij @e1','Potwierdzam ')
+        code=re.search(r'Potwierdzam ([0-9a-f]{6})',v)
+        if not code:raise RuntimeError('Confirmation code not visible')
+        await send('Anuluj '+code[1],'Anulowano')
+        if not await evaluate(page,"!location.hash"):raise RuntimeError('Unapproved click')
+        if len(calls)!=1 or any(i in json.dumps(calls) for i in ('msw-fixture','Rzeka Testowa','Serwis testowy','Koniec')):
+            raise RuntimeError('Unexpected model payload')
+        print('Native agent chat real scroll, approval, cancellation, page isolation OK')

@@ -1,4 +1,4 @@
-"""Text-only Hermes Browser Extension BCP v2 adapter. History lives in process memory."""
+"""Hermes Browser Extension BCP v2 adapter. History lives in process memory."""
 import asyncio
 import json
 import re
@@ -47,10 +47,16 @@ def _text(data):
             or turn.get('instruction_transform')):
         raise ValueError
     value = human['text']
-    if not isinstance(value, str) or not 1 <= len(value.strip()) <= 6000 or PRIVATE.search(value):
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= 6000:
+        raise ValueError
+    checked = value.strip()
+    if re.match(r'(?i)^(?:narz[eę]dzie|!tool|/tool)\s+tab_\w+\s+[{]', checked):
+        # A Chrome tab number can be as long as a phone number. This form is local only.
+        checked = re.sub(r'"tab_id"\s*:\s*[0-9]{1,10}(?=\s*[,}])|"tab_ids"\s*:\s*\[[0-9, ]+\]', '', checked)
+    if PRIVATE.search(checked):
         raise ValueError
     value.encode('utf-8')
-    return value.strip()
+    return value.strip(), turn
 
 
 def _messages(history, prompt):
@@ -71,6 +77,8 @@ class NativeChat:
     def __init__(self, ctx):
         self.ctx = ctx
         self.history = {}
+        self.model_history = {}
+        self.agent = None
         self.lock = asyncio.Lock()
 
     async def complete(self, request):
@@ -90,7 +98,7 @@ class NativeChat:
             # BCP can carry 48k Unicode characters in addition to a system prompt.
             req = request.clone(client_max_size=256_000)
             data = json.loads((await req.read()).decode('utf-8'))
-            prompt = _text(data)
+            prompt, turn = _text(data)
             if self.ctx._bearer[7:] in prompt.encode('utf-8'):
                 raise ValueError
         except (ValueError, AttributeError, TypeError, KeyError, IndexError, RecursionError,
@@ -101,21 +109,27 @@ class NativeChat:
         async with self.lock:
             if not row and len(self.ctx.sessions) >= 32:
                 return _fail('Osiągnięto limit sesji. Otwórz istniejącą rozmowę.', 409)
+            if not row:
+                row = self.ctx.create(sid)
             history = self.history.get(sid, [])
+            model_history = self.model_history.get(sid, [])
             try:
-                answer = await central.infer(_messages(history, prompt))
+                answer = await self.agent.route(sid, prompt, turn, request) if self.agent else None
+                conversation = answer is None
+                if conversation:
+                    answer = await central.infer(_messages(model_history, prompt))
                 if (not isinstance(answer, str) or not answer.strip() or len(answer) > 32000
                         or self.ctx._bearer[7:] in answer.encode('utf-8')):
                     raise ValueError
             except Exception:
                 # No provider exception, request text, endpoint or token in responses or logs.
                 return _fail(UNAVAILABLE, 409)
-            if not row:
-                row = self.ctx.create(sid)
             now = time.time()
             history.extend([{'role': 'user', 'content': prompt, 'timestamp': now},
                             {'role': 'assistant', 'content': answer, 'timestamp': now + 0.001}])
             self.history[sid] = history[-8:]
+            if conversation:
+                self.model_history[sid] = (model_history + history[-2:])[-8:]
             row.update(message_count=len(self.history[sid]), last_active=now)
         if data.get('stream') is True:
             chunk = json.dumps({'choices': [{'delta': {'content': answer}}]}, ensure_ascii=False)
