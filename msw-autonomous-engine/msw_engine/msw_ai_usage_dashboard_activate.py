@@ -215,7 +215,9 @@ def patch_api(data):
     s=cut(s,"SUPPORTED_ACCOUNT_PROVIDERS =","_SAFE_PROVIDER_RE =")
     s=cut(s,"def _configured_provider()","def _readonly_connection(")
     s=cut(s,"def _discover_profile_databases()","def _session_references(")
-    s=cut(s,"def _session_ref_collisions_for_ids(","def _history_series_shape(")
+    # No individual session references belong in aggregate-only mode.
+    # Remove *both* reference builders, not just the collision helper.
+    s=cut(s,"def _session_references(","def _history_series_shape(")
     # Keep upstream aggregate and time-series SQL; never query individual rows
     # or derive session references. The retained row transformation sees [].
     s=cut(s,"        query = _history_rows_query(columns)","        aggregate = ","        raw_rows = []\n")
