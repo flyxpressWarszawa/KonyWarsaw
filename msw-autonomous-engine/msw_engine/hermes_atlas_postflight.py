@@ -111,12 +111,38 @@ def main():
         receipts={r["plugin"]:r for r in rows if isinstance(r,dict) and isinstance(r.get("plugin"),str)}
         atlas_status=collections.Counter(str(r.get("status")) for r in receipts.values())
         held_report={}
+        reviewed_caution={}
         for name,reason in HELD.items():
             r=receipts.get(name)
             actual=str(r.get("status") or "UNKNOWN") if r else "NOT_IN_RECEIPTS"
-            held_report[name]={"reason":reason,"source_status":actual,"active":name in active}
-            if actual!=reason or name in active:
+            if actual!=reason:
                 return log("HOLD",reason="held_receipt_drift",name=name,actual=actual)
+            if name in active:
+                # The original Atlas CAUTION stays recorded. A *separately*
+                # reviewed, stripped-down runtime is acceptable only if its
+                # pinned source, local scanner and atomic receipt all agree.
+                if name!="ai-usage-monitor" or reason!="CAUTION":
+                    return log("HOLD",reason="unreviewed_held_plugin_active",name=name)
+                record=metadata.get(name,{})
+                if not isinstance(record,dict) or record.get("revision")!="60627f37fbfcd576ed930b9853372dfe3f269f43" or record.get("pinned") is not True or record.get("msw_local_variant")!="upstream-dashboard-local-aggregate-v1":
+                    return log("HOLD",reason="reviewed_plugin_pin_mismatch",name=name)
+                evidence_path=BASE/"atlas-ai-usage-dashboard-20261214-r1"/"receipt.json"
+                evidence=json.loads(regular(evidence_path,max_size=40000))
+                if (evidence.get("state")!="configured_enabled" or evidence.get("name")!=name
+                    or evidence.get("source_revision")!=record["revision"] or evidence.get("readback")!="OK"
+                    or evidence.get("tree_sha256")!=record.get("msw_tree_sha256")):
+                    return log("HOLD",reason="reviewed_plugin_receipt_mismatch",name=name)
+                manifest=safe_load(regular(folders[name]/"plugin.yaml",max_size=16000))
+                if not isinstance(manifest,dict) or manifest.get("name")!=name or str(manifest.get("version"))!="0.7.5+msw.1":
+                    return log("HOLD",reason="reviewed_plugin_manifest",name=name)
+                verdict=scan_plugin(folders[name])
+                if verdict.verdict!="safe":
+                    return log("HOLD",reason="reviewed_plugin_scanner",name=name,verdict=str(verdict.verdict))
+                reviewed_caution[name]={"source_status":actual,"version":"0.7.5+msw.1",
+                    "local_variant":record["msw_local_variant"],"readback":"OK",
+                    "dashboard_live_access_verified":bool(evidence.get("dashboard_live_access_verified",False))}
+                continue
+            held_report[name]={"reason":reason,"source_status":actual,"active":False}
         cua_src=ATLAS/"profiles"/"atlas"/"plugins"/"cua-spaces"
         cua={"original_active":("cua-spaces" in active),"original_staged":directory(cua_src),
             "msw_safe_preview_active":("msw-cua-safe-preview" in active)}
@@ -158,6 +184,7 @@ def main():
             "atlas_entries_recorded":len(receipts),
             "atlas_receipt_statuses":dict(sorted(atlas_status.items())),
             "held_count":len(held_report),"held_plugins":held_report,
+            "reviewed_caution_count":len(reviewed_caution),"reviewed_caution_plugins":reviewed_caution,
             "staged_cua_original":cua,
             "safe_preview_active":("msw-cua-safe-preview" in active),
             "no_changes_to_hermes_config":True,"provider_calls":0,"purchases":0}
@@ -172,13 +199,14 @@ def main():
             enabled_user_plugins=report["configured_enabled_user_plugins"],
             local_compat_variants=report["msw_local_variants_count"],
             main_inactive=len(inactive),atlas_receipts=len(receipts),
-            held_count=len(held_report),missing_enabled=len(missing_enabled))
+            held_count=len(held_report),reviewed_caution=len(reviewed_caution),missing_enabled=len(missing_enabled))
         log("CUA_READINESS",**{k:cua[k] for k in (
             "original_active","original_staged","msw_safe_preview_active",
             "source_verdict","source_patterns","sdk_importable","cli_on_path",
             "terminal_backend_cua","kvm_device_present","existing_space_verified",
             "original_production_admission","external_cua_calls"
         ) if k in cua})
+        log("REVIEWED_ACTIVE",plugins=reviewed_caution)
         log("HELD_SAFETY",caution=sorted(n for n,v in held_report.items() if v["reason"]=="CAUTION"),
             version=sorted(n for n,v in held_report.items() if v["reason"]=="NEEDS_NEWER_HERMES"),
             dangerous=sorted(n for n,v in held_report.items() if v["reason"]=="DANGEROUS"),
