@@ -19,17 +19,27 @@ _model = None
 _busy = asyncio.Semaphore(1)
 _lock = threading.Lock()
 _ready = False
+_selftest = False
 
 
 @asynccontextmanager
 async def lifespan(_app):
-    global _model, _ready
+    global _model, _ready, _selftest
     try:
         _model = WhisperModel(
             MODEL_DIR, device="cpu", compute_type="int8",
             cpu_threads=1, num_workers=1
         )
+        # A local, synthetic one-second silence checks real CPU inference, not accuracy.
+        silent = np.zeros(16000, dtype=np.float32)
+        segments, _info = _model.transcribe(
+            silent, language="pl", beam_size=1, temperature=0.0,
+            condition_on_previous_text=False, vad_filter=False
+        )
+        list(segments)
+        _selftest = True
         _ready = True
+        print('{"event":"msw_whisper_inference_test","synthetic":true,"passed":true}', flush=True)
         print('{"event":"msw_whisper_ready","model":"tiny","local":true}', flush=True)
     except Exception as exc:
         _ready = False
@@ -46,6 +56,7 @@ def health():
     return JSONResponse(
         {"ready": _ready, "engine": "faster-whisper", "model": "tiny",
          "language": "pl", "external_model_calls": False,
+         "synthetic_inference_passed": _selftest,
          "data_retention": False, "max_seconds": MAX_SECONDS},
         status_code=200 if _ready else 503,
         headers={"Cache-Control": "no-store"}
