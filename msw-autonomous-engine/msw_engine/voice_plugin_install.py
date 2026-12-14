@@ -61,7 +61,8 @@ print(json.dumps({"state": "VERIFIED", "plugin": "msw-voice",
 CONFIG = r'''
 import hashlib, json, os, stat, sys, tempfile
 from pathlib import Path
-from hermes_yaml import safe_load, safe_dump
+import io
+from hermes_yaml import safe_load, roundtrip_yaml
 home = Path(os.environ["HERMES_HOME"])
 config = home / "config.yaml"
 if not config.is_file() or config.is_symlink():
@@ -82,7 +83,15 @@ if (p.get("entries") or {}).get("msw-voice", {}).get("enabled") is False:
 if "msw-voice" not in enabled: enabled.append("msw-voice")
 p["enabled"] = enabled
 p["disabled"] = [s for s in disabled if s != "msw-voice"]
-updated = safe_dump(prior, sort_keys=False).encode()
+codec = roundtrip_yaml()
+roundtrip = codec.load(before.decode("utf-8-sig"))
+roundtrip["plugins"]["enabled"] = enabled
+roundtrip["plugins"]["disabled"] = p["disabled"]
+stream = io.StringIO()
+codec.dump(roundtrip, stream)
+updated = stream.getvalue().encode()
+if safe_load(updated) != prior:
+    raise RuntimeError("config_roundtrip_failed")
 if config.read_bytes() != before:
     raise RuntimeError("concurrent_config_change")
 backup = home / ".msw-voice-config-backup"
@@ -244,7 +253,9 @@ def main() -> None:
         note("END_TO_END_TEST", tools=len(verified["registered_tools"]),
              synthetic=verified["real_voice_probe"])
         target = plugins / NAME
-        if target.exists() or target.is_symlink():
+        if target.is_symlink():
+            raise RuntimeError("existing_plugin_symlink")
+        if target.exists():
             for filename, sha in PIN.items():
                 dest = target / filename
                 if not dest.is_file() or dest.is_symlink() or gitblob(dest.read_bytes()) != sha:
