@@ -3177,7 +3177,7 @@ if __name__=="__main__":
 if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
     try:
         _held=Path(__file__).with_name("msw_atlas_held_source_audit.py")
-        if _held.is_file() and not _held.is_symlink() and inbox_blob(safe_bytes(_held,limit=20000))=="d1dc9129dde52f88101cc08e098e35e31f1a76e1":
+        if _held.is_file() and not _held.is_symlink() and inbox_blob(safe_bytes(_held,limit=20000))=="22851c828418438073d4b5e4f52bc74d0ece0f54":
             _held_env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(BASE),LANG="C.UTF-8",PYTHONNOUSERSITE="1",PYTHONDONTWRITEBYTECODE="1",HERMES_ENABLE_PROJECT_PLUGINS="0",RENDER_SERVICE_ID=SERVICE)
             _held_run=subprocess.run([sys.executable,"-I","-B","-u",str(_held)],env=_held_env,stdin=subprocess.DEVNULL,timeout=300,check=False)
             print("MSWATLASHELDREVIEW_DRIVER",json.dumps({"exit":_held_run.returncode}),flush=True)
@@ -3191,7 +3191,7 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
 if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
     try:
         _aum=Path(__file__).with_name("msw_ai_usage_dashboard_activate.py")
-        if _aum.is_file() and not _aum.is_symlink() and inbox_blob(safe_bytes(_aum,limit=30000))=="9022c22d23d61b03d846511d6bba7c056b1e0cac":
+        if _aum.is_file() and not _aum.is_symlink() and inbox_blob(safe_bytes(_aum,limit=30000))=="e80b1c8ba0e7695b3169fc50d8e4e3ec00326711":
             _aum_run=subprocess.run([sys.executable,"-I","-B","-u",str(_aum)],stdin=subprocess.DEVNULL,timeout=140,check=False)
             print("MSWAUM_DRIVER",json.dumps({"exit":_aum_run.returncode}),flush=True)
         else:
