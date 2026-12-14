@@ -500,7 +500,10 @@ def handlers() -> dict:
         result['hermes.policy.review'] = hermes_business_guard
     result["runtime.catalog"] = runtime_catalog
     if os.environ.get('MSW_RUNTIME_MODE') == 'render-free':
-        return {kind: result[kind] for kind in ('seo.analyze', 'research.rank')}
+        kinds = ('seo.analyze', 'research.rank')
+        if os.environ.get('MSW_HERMES_POLICY_ENABLED') == '1':
+            kinds += ('hermes.policy.review',)
+        return {kind: result[kind] for kind in kinds}
     from .runtime_pack import module_root
     if module_root("supreme-server") is not None:
         result["supreme.observe"] = supreme_observe
