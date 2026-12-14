@@ -135,6 +135,14 @@ def main():
                 if real_dir(dest) and (dest/"review.json").is_file():note("DONE",name=name,reason="existing_review_receipt")
                 else:note("HOLD",name=name,reason="existing_path_requires_review")
                 continue
+            # One attempt per pinned archive strategy after a recorded failure.
+            # Preserve successful receipts and never repeatedly fetch a broken archive.
+            failure=STATE/(name+"-archive-failure-r1.json")
+            if failure.exists():
+                if failure.is_symlink():note("HOLD",name=name,reason="failure_receipt_path");continue
+                previous=json.loads(regular(failure,4096))
+                note("HOLD",name=name,reason="previous_archive_failure",failure_code=previous.get("failure_code","unknown"))
+                continue
             r=receipts.get(name,{})
             if r.get("revision")!=spec["revision"] or r.get("status")!=spec["receipt_status"]:
                 note("HOLD",name=name,reason="original_receipt_drift");continue
@@ -160,7 +168,14 @@ def main():
                     os.rename(output,dest)
                     note("SOURCE_VERIFIED",name=name,files=count,bytes=expanded,verdict=result.verdict,findings_count=len(findings),findings=findings[:25],native_enabled=False,antivirus_available=bool(av))
             except Exception as exc:
-                note("HOLD",name=name,reason=type(exc).__name__)
+                codes={"unsafe_file","path","path_component","unexpected_redirect","download_status",
+                       "download_budget","archive_limit","archive_entries","archive_root","archive_file_root",
+                       "unexpected_archive_entry","nonregular_archive_entry","file_size","expanded_limit",
+                       "git_blob_mismatch","incomplete_tree","stage_path","concurrent_destination"}
+                code=str(exc) if isinstance(exc,(ValueError,TimeoutError)) and str(exc) in codes else type(exc).__name__
+                if not failure.exists():
+                    with failure.open("x") as f:json.dump({"name":name,"revision":spec["revision"],"failure_code":code,"native_enabled":False},f,sort_keys=True)
+                note("HOLD",name=name,reason=type(exc).__name__,failure_code=code)
         note("COMPLETE",config_changed=False,native_enabled=0,source_only=True)
 if __name__=="__main__":
     try:main()
