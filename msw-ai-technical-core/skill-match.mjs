@@ -121,6 +121,12 @@ export function routeSkill(query, catalog, {limit = 5} = {}) {
     return {matched:false,needsReview:true,domain:'other',queryTerms:[],matches:[],status:'INVALID_INPUT'};
   }
   const q = tokens(query), scope = profile(q);
+  // A submitted estimate is not a request to create a new quote. Use the
+  // explicit review cue and a received/existing document cue together.
+  const normalizedQuery = normalise(query);
+  const existingEstimateReview = scope === 'estimate' && q.has('estimate') &&
+    /\b(?:sprawdz|zweryfikuj|przejrzyj|skontroluj|ocen|review|verify|audit|check)\b/.test(normalizedQuery) &&
+    /\b(?:przyslal|przyslala|przeslal|przeslala|otrzymalem|otrzymalam|otrzymalismy|otrzymany|gotowy|istniejacy|received|existing|submitted)\b/.test(normalizedQuery);
   if (!q.size) return {matched:false,needsReview:true,domain:scope,queryTerms:[],matches:[],status:'NO_TERMS'};
   const found = [], seen = new Set();
   for (const raw of catalog) {
@@ -133,6 +139,14 @@ export function routeSkill(query, catalog, {limit = 5} = {}) {
     if (scope === 'welding' && !t.has('welding')) continue;
     if (scope === 'estimate' && !q.has('automotive') && t.has('automotive')) continue;
     if (scope === 'estimate' && !q.has('email') && t.has('email')) continue;
+    // For an already-received estimate, a quote-drafting workflow can be
+    // inappropriate even if its generic metadata scores highly.
+    if (existingEstimateReview) {
+      const intent = normalise([id, title].join(' '));
+      const reviewEvidence = /\b(?:review|reviewer|audit|auditor|verify|verification|validate|validation|check|checker|kontrola|kontrolowanie|weryfikacja|sprawdzanie|ocena|analiza)\b/.test(intent);
+      const draftOnly = /\b(?:drafter|draft|drafting|generator|generate|tworzenie|opracowanie|generowanie|przygotowanie)\b/.test(intent) && !reviewEvidence;
+      if (!reviewEvidence || draftOnly) continue;
+    }
     // Explicit intent requires a domain signal, not only a shared generic word.
     if (scope === 'estimate' && q.has('estimate') && !t.has('estimate')) continue;
     if (scope === 'form' && q.has('form') && !t.has('form')) continue;
@@ -175,8 +189,10 @@ export function routeSkill(query, catalog, {limit = 5} = {}) {
   }).slice(0,limit).map(({slug, ...item}) => item);
   // A local reference hint is advisory only. It never names an executable tool,
   // changes NO_MATCH into a match, or authorizes a fallback call.
-  const fallbackHint = !matches.length && scope === 'welding' && q.has('welding') && q.has('gate')
-    ? {kind:'LOCAL_WELDING_GUIDANCE_REVIEW',exactMatch:false,reviewRequired:true,actionsExecuted:false} : null;
+  const fallbackHint = !matches.length && existingEstimateReview
+    ? {kind:'LOCAL_ESTIMATE_REVIEW_GUIDANCE',exactMatch:false,reviewRequired:true,actionsExecuted:false}
+    : !matches.length && scope === 'welding' && q.has('welding') && q.has('gate')
+      ? {kind:'LOCAL_WELDING_GUIDANCE_REVIEW',exactMatch:false,reviewRequired:true,actionsExecuted:false} : null;
   return {matched:matches.length>0,needsReview:true,domain:scope,queryTerms:[...q],matches,
     ...(fallbackHint ? {fallbackHint} : {}),status:matches.length?'CANDIDATES_ONLY':'NO_MATCH'};
 }
