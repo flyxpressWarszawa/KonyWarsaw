@@ -189,3 +189,23 @@ if __name__=="__main__":
                     })
         except Exception as exc:
             info("DISK_VERIFIED_DEDUP_ERROR", type(exc).__name__)
+
+    # MSW safe cache hardlink cleanup 20261214-r5
+    if os.getenv("RENDER_SERVICE_ID") == "srv-dbltdb9srm7s73ec0v00":
+        try:
+            from importlib.util import module_from_spec, spec_from_file_location
+            source5 = Path(__file__).resolve().with_name("disk_cache_links_v5.py")
+            if source5.is_file() and not source5.is_symlink():
+                spec5 = spec_from_file_location("msw_cache_links_v5_once", source5)
+                if spec5 and spec5.loader:
+                    module5 = module_from_spec(spec5)
+                    spec5.loader.exec_module(module5)
+                    result5 = module5.run_once()
+                    info("DISK_CACHE_LINKS_V5", {
+                        "state": result5.get("state"),
+                        "unlinked": result5.get("cache_hardlinks_unlinked", 0),
+                        "free_delta_bytes": result5.get("available_delta_bytes", 0),
+                        "active_home_scanned": result5.get("home_entries_scanned", 0),
+                    })
+        except Exception as exc:
+            info("DISK_CACHE_LINKS_V5_ERROR", type(exc).__name__)
