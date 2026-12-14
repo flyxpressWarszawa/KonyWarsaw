@@ -88,10 +88,15 @@ async def actions(server,panel,page,evaluate):
         await send('Sprawdź stan sterowania','observed_at')
         print('Native companion chat current context, single-use retrieval and controller metadata OK')
         await send('Wyczyść kontekst przeglądarki','browser_clear_context')
-        v=await evaluate(panel,"document.querySelector('#messages').innerText")
-        token=re.findall(r'Potwierdzam ([0-9a-f]{6})',v)
-        if not token or token[-1]==code[1]:raise RuntimeError('Missing distinct approval')
-        await send('Potwierdzam '+token[-1],'Zatwierdzone polecenie')
+        for _ in range(45):
+            await asyncio.sleep(.25)
+            v=await evaluate(panel,"document.querySelector('#messages').innerText") or ''
+            token=re.findall(r'Potwierdzam ([0-9a-f]{6})',v.rsplit('browser_clear_context',1)[-1])
+            if token and token[-1]!=code[1]:break
+        else:
+            print('Isolated confirmation text',v[-320:])
+            raise RuntimeError('Missing distinct approval')
+        await send('Potwierdzam '+token[-1],'Wtyczka nie udostępnia już kontekstu')
         print('Native chat accepted confirmation and local clear OK')
         if len(calls)!=1 or any(i in json.dumps(calls) for i in ('msw-fixture','Rzeka Testowa','Serwis testowy','Koniec')):
             raise RuntimeError('Unexpected model payload')
