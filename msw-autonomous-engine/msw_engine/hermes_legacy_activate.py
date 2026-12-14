@@ -3064,3 +3064,19 @@ def msw_audit_and_admit_bundled():
 if __name__=="__main__":
     try:msw_audit_and_admit_bundled()
     except Exception as exc:bundled_note("STOP",reason=type(exc).__name__)
+
+
+# Final audit after all configured legacy/native activation stages: strictly
+# read-only against active home. No plugin imports, network, provider calls,
+# auto-installs, CUA Space creation, payment or state-changing probes.
+if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
+    try:
+        _audit=Path(__file__).with_name("hermes_atlas_postflight.py")
+        if _audit.is_file() and not _audit.is_symlink() and 8000<_audit.stat().st_size<25000:
+            _probe=subprocess.run([sys.executable,"-I","-B","-u",str(_audit)],
+                stdin=subprocess.DEVNULL,timeout=95,check=False)
+            print("MSWATLASPOST_DRIVER "+json.dumps({"exit":_probe.returncode}),flush=True)
+        else:
+            print("MSWATLASPOST_DRIVER HOLD source_guard",flush=True)
+    except Exception as _post_exc:
+        print("MSWATLASPOST_DRIVER HOLD "+type(_post_exc).__name__,flush=True)
