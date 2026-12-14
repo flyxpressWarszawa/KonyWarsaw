@@ -49,7 +49,7 @@ def code(d):
         "    schema={'name':"+repr(tool)+",'description':"+repr(desc)+",'parameters':{'type':'object','properties':{'text':{'type':'string','maxLength':2000}},'required':['text'],'additionalProperties':False}}\n"
         "    ctx.register_tool(name="+repr(tool)+",toolset='msw_atlas20_local',schema=schema,handler=handler)\n")
 
-FIXTURE=r'''import importlib.util,json,sys,math,re,hashlib,ipaddress
+FIXTURE=r'''import importlib.util,json,sys,math,re,hashlib,ipaddress,os
 from decimal import Decimal
 from urllib.parse import urlsplit
 from pathlib import Path
@@ -71,7 +71,7 @@ assert out.get('ok') is True and expected in out and out['external_calls']==0 an
 assert ctx.tool['schema']['parameters']['additionalProperties'] is False
 assert not json.loads(handler({'unexpected':'value'}))['ok']
 assert not json.loads(handler({'text':'X'*2001}))['ok']
-assert not json.loads(handler({'text':'X\\x00Y'}))['ok'] if False else True
+assert not json.loads(handler({'text':'X'+chr(0)+'Y'}))['ok']
 print('MSWATLAS20_FIXTURE_PASS')
 '''
 
