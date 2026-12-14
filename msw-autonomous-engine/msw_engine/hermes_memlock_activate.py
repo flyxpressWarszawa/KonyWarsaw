@@ -65,7 +65,14 @@ def validate_config(initial):
 def run_once():
     if os.environ.get("RENDER_SERVICE_ID")!=SERVICE:
         return
-    from msw_engine import hermes_legacy_activate as common
+    # -I isolates sys.path; load the pinned local helper file by exact sibling path.
+    from importlib.util import module_from_spec,spec_from_file_location
+    helper=Path(__file__).resolve().with_name("hermes_legacy_activate.py")
+    need(helper.is_file() and not helper.is_symlink(),"helpers")
+    spec=spec_from_file_location("msw_legacy_helpers",helper)
+    need(spec is not None and spec.loader is not None,"helper_loader")
+    common=module_from_spec(spec)
+    spec.loader.exec_module(common)
     from hermes_yaml import safe_load,roundtrip_yaml
     from tools.plugin_guard import scan_plugin,PLUGIN_SCANNER_VERSION
     from pm.plugins_state import read_home_selection
