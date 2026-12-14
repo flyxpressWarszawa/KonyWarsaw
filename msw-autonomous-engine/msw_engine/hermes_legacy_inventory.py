@@ -150,3 +150,22 @@ if __name__=="__main__":
                     })
         except Exception as exc:
             info("DISK_HOUSEKEEPING_V2_ERROR", type(exc).__name__)
+
+    # MSW release/staging footprint audit 20261214-r1
+    if os.getenv("RENDER_SERVICE_ID") == "srv-dbltdb9srm7s73ec0v00":
+        try:
+            from importlib.util import module_from_spec, spec_from_file_location
+            source3 = Path(__file__).resolve().with_name("disk_release_audit.py")
+            if source3.is_file() and not source3.is_symlink():
+                spec3 = spec_from_file_location("msw_disk_release_audit_once", source3)
+                if spec3 and spec3.loader:
+                    module3 = module_from_spec(spec3)
+                    spec3.loader.exec_module(module3)
+                    result3 = module3.audit()
+                    info("DISK_RELEASE_AUDIT", {
+                        "state": result3.get("state"),
+                        "entries": result3.get("total_entries_scanned", 0),
+                        "roots": list(result3.get("roots", {})),
+                    })
+        except Exception as exc:
+            info("DISK_RELEASE_AUDIT_ERROR", type(exc).__name__)
