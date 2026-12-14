@@ -2663,3 +2663,203 @@ if __name__ == "__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
             print("MSWATLAS10B_DRIVER HOLD script_missing_or_changed",flush=True)
     except Exception as _batch_error:
         print("MSWATLAS10B_DRIVER HOLD "+type(_batch_error).__name__,flush=True)
+
+
+# Heartbeat2: source-preserving offline recurrence preview, not a scheduler.
+HB_STATE=BASE/"msw-atlas-heartbeat-preview-20261214-r1"
+HB_REV="68d82548b915f8f09fdbc19da3f4d270f6891c7e"
+HB_PINS={"plugin.yaml":"266438088339ebe7b23a1214d9680a589768d8ed","__init__.py":"bc8a19eda5e074b7b35aa632dbe9cd34fb17b563","heartbeat2/schedule.py":"dd78a1201ed12f095bac592163e24a10df84c7d5","LICENSE":"57bc88a15a0ee8266c259b2667e64608d3f7e292"}
+HB_CODE=r'''"""MSW explicit scheduling preview using pinned Heartbeat2 algorithms.
+No scheduler, watchers, model wakes, messages, file writes or network.
+"""
+import json
+from .schedule_local import parse_duration,next_every,quiet_end
+NAME='msw_heartbeat_preview'
+SCHEMA={'name':NAME,'description':'Preview one recurrence and quiet-hour boundary from an explicit timestamp. Does not create, modify or execute any schedule.','parameters':{'type':'object','properties':{'now_epoch':{'type':'integer'},'interval':{'type':'string','maxLength':64},'timezone':{'type':'string','enum':['UTC','Europe/Warsaw']},'quiet_hours':{'type':'string','maxLength':11}},'required':['now_epoch','interval','timezone','quiet_hours'],'additionalProperties':False}}
+def run(args,**_):
+    if type(args) is not dict or set(args)!={'now_epoch','interval','timezone','quiet_hours'}:
+        return json.dumps({'ok':False,'error':'input'})
+    n,i,t,q=(args[k] for k in ('now_epoch','interval','timezone','quiet_hours'))
+    if type(n) is not int or not 1577836800<=n<=4102444800 or type(i) is not str or not 1<=len(i)<=64 or type(t) is not str or t not in ('UTC','Europe/Warsaw') or type(q) is not str or len(q)>11:
+        return json.dumps({'ok':False,'error':'bounds'})
+    try:
+        seconds=parse_duration(i)
+        if not 60<=seconds<=2678400:return json.dumps({'ok':False,'error':'interval_bounds'})
+        due=next_every(n,seconds)
+        quiet=quiet_end(n,q,t)
+        return json.dumps({'ok':True,'interval_seconds':seconds,'next_due_epoch':due,'quiet_until_epoch':quiet,'timezone':t,'preview_only':True,'schedule_created':False,'model_calls':0,'external_calls':0},sort_keys=True)
+    except (ValueError,TypeError,OverflowError,KeyError,OSError):
+        return json.dumps({'ok':False,'error':'invalid_schedule'})
+def register(ctx):
+    ctx.register_tool(name=NAME,toolset='msw_local_planning',schema=SCHEMA,handler=run)
+'''
+HB_FIXTURE=r'''import importlib.util,sys,json,os,re,math,datetime,typing
+from pathlib import Path
+from zoneinfo import ZoneInfo
+zones=[ZoneInfo('UTC'),ZoneInfo('Europe/Warsaw')]
+src=Path(sys.argv[1]).resolve()
+def deny(event,args):
+    if event.startswith(('socket.','subprocess.','sqlite3.')) or event in ('os.system','os.fork','os.exec','os.posix_spawn','os.rename','os.remove','os.mkdir'):
+        raise PermissionError('offline_fixture')
+    if event=='open':
+        if len(args)>2 and isinstance(args[2],int) and args[2]&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND):
+            raise PermissionError('write_fixture')
+        if isinstance(args[0],str) and args[0].startswith('/var/data/msw-hermes/home/'):
+            raise PermissionError('production_home')
+sys.addaudithook(deny)
+spec=importlib.util.spec_from_file_location('msw_heartbeat_fixture',src/'__init__.py',submodule_search_locations=[str(src)])
+m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=m;spec.loader.exec_module(m)
+class C:
+    def register_tool(self,**kwargs):self.tool=kwargs
+c=C();m.register(c);f=c.tool['handler']
+assert c.tool['name']=='msw_heartbeat_preview'
+def call(x):return json.loads(f(x))
+def at(s):return int(datetime.datetime.fromisoformat(s).timestamp())
+base={'now_epoch':at('2026-12-14T22:30:00+01:00'),'interval':'1h30m','timezone':'Europe/Warsaw','quiet_hours':'22:00-08:00'}
+r=call(base);assert r['ok'] and r['interval_seconds']==5400 and r['next_due_epoch']==base['now_epoch']+5400
+assert r['quiet_until_epoch']==at('2026-12-15T08:00:00+01:00')
+assert r['preview_only'] and not r['schedule_created'] and r['model_calls']==0 and r['external_calls']==0
+assert call(dict(base,quiet_hours=''))['quiet_until_epoch'] is None
+assert call(dict(base,timezone='UTC'))['ok']
+assert not call(dict(base,interval='0s'))['ok']
+assert not call(dict(base,interval='100w'))['ok']
+assert not call(dict(base,timezone='../../etc/passwd'))['ok']
+assert not call(dict(base,quiet_hours='invalid'))['ok']
+assert not call(dict(base,now_epoch=True))['ok']
+print('MSWHEARTBEAT_FIXTURE_OK 10/10')
+'''
+def hb_note(event,**details):
+    print("MSWHEARTBEAT",event,json.dumps(details,sort_keys=True,separators=(",",":"))[:900],flush=True)
+
+def activate_heartbeat_preview():
+    if os.getenv("RENDER_SERVICE_ID")!=SERVICE:return
+    os.umask(0o077)
+    if not pdir(HOME) or not pdir(BASE) or not VENV.is_file():return hb_note("HOLD",reason="paths")
+    HB_STATE.mkdir(mode=0o700,exist_ok=True)
+    if not pdir(HB_STATE) or HB_STATE.stat().st_uid!=os.geteuid() or HB_STATE.stat().st_mode&0o077:return hb_note("HOLD",reason="state_path")
+    with os.fdopen(os.open(HB_STATE/"lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600),"w") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if (HB_STATE/"receipt.json").exists():
+            record=json.loads(safe_bytes(HB_STATE/"receipt.json"))
+            from hermes_yaml import safe_load
+            current=safe_load(safe_bytes(HOME/"config.yaml"))
+            if record.get("state")=="configured_enabled" and "heartbeat2" in (current.get("plugins",{}).get("enabled") or []) and pdir(HOME/"plugins"/"heartbeat2") and digest_folder(HOME/"plugins"/"heartbeat2")==record.get("tree_sha256"):return hb_note("DONE",reason="existing_verified_receipt")
+            return hb_note("HOLD",reason="receipt_drift")
+        _activate_heartbeat_preview_locked()
+
+def _activate_heartbeat_preview_locked():
+    import copy
+    from hermes_yaml import safe_load,roundtrip_yaml
+    from tools.plugin_guard import scan_plugin,PLUGIN_SCANNER_VERSION
+    from pm.plugins_state import read_home_selection
+    name="heartbeat2";tool="msw_heartbeat_preview"
+    plugins=HOME/"plugins";config=HOME/"config.yaml";metadata=plugins/".install-metadata.json";dest=plugins/name
+    if not pdir(plugins) or config.resolve()!=config or metadata.resolve()!=metadata:return hb_note("HOLD",reason="profile_paths")
+    original=safe_bytes(config);metaraw=safe_bytes(metadata)
+    initial=safe_load(original);plugs=initial["plugins"];meta=json.loads(metaraw.decode("utf-8-sig"))
+    if re.search(rb"(?im)^\s*scan_on_install:\s*(false|no|off|0)\b",original):return hb_note("HOLD",reason="scanner_disabled")
+    enabled=list(plugs.get("enabled") or []);entries=plugs.get("entries") or {}
+    if name in enabled or name in entries or name in meta or name in (plugs.get("disabled") or []) or name in (plugs.get("disabled_by_update") or []) or os.path.lexists(dest):return hb_note("HOLD",reason="existing_or_owner_setting")
+    for other in plugins.iterdir():
+        if not pdir(other):continue
+        for mp in (other/"plugin.yaml",other/"plugin.json"):
+            if not mp.is_file():continue
+            manifest=safe_load(safe_bytes(mp))
+            if isinstance(manifest,dict) and (manifest.get("name")==name or tool in (manifest.get("provides_tools") or [])):return hb_note("HOLD",reason="manifest_collision")
+    src=ATLAS/"profiles"/"atlas"/"plugins"/name
+    if not pdir(src):return hb_note("HOLD",reason="source_missing")
+    receipts=[json.loads(line) for line in safe_bytes(ATLAS/"receipts.jsonl").decode().splitlines() if line.strip()]
+    if not any(x.get("plugin")==name and x.get("status")=="VERIFIED" and x.get("revision")==HB_REV for x in receipts):return hb_note("HOLD",reason="receipt_mismatch")
+    rec=json.loads(safe_bytes(src.parent/".install-metadata.json").decode("utf-8-sig")).get(name,{})
+    if rec.get("revision")!=HB_REV or rec.get("pinned") is not True or rec.get("allow_removed"):return hb_note("HOLD",reason="source_pin_mismatch")
+    inputs={}
+    for filename,pin in HB_PINS.items():
+        p=src/filename
+        if p.resolve()!=p:return hb_note("HOLD",reason="source_path",file=filename)
+        data=safe_bytes(p)
+        if inbox_blob(data)!=pin:return hb_note("HOLD",reason="blob_mismatch",file=filename)
+        inputs[filename]=data
+    upstream_verdict=scan_plugin(src).verdict
+    if upstream_verdict!="safe":return hb_note("HOLD",reason="upstream_scanner_"+upstream_verdict)
+    upstream=safe_load(inputs["plugin.yaml"])
+    if upstream.get("name")!=name or str(upstream.get("version"))!="0.5.10" or upstream.get("requires_hermes")!=">=0.21.6" or upstream.get("license")!="Apache-2.0":return hb_note("HOLD",reason="manifest")
+    manifest={"name":name,"label":"MSW Heartbeat2 - offline schedule preview","version":"0.5.10+msw.1","description":"Preview recurrence and quiet hours from explicit input; no scheduler, watchers, hooks, model calls or network.","author":upstream.get("author"),"license":"Apache-2.0","kind":"standalone","manifest_version":1,"requires_hermes":upstream.get("requires_hermes"),"provides_tools":[tool],"provides_hooks":[],"capabilities":[]}
+    work=Path(tempfile.mkdtemp(prefix="batch-",dir=HB_STATE));stage=work/name;stage.mkdir(mode=0o700)
+    (stage/"plugin.yaml").write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+"\n")
+    (stage/"__init__.py").write_text(HB_CODE)
+    # Retain exactly the reviewed pure scheduling functions from the pinned source.
+    import ast
+    source=inputs["heartbeat2/schedule.py"].decode("utf-8")
+    tree=ast.parse(source)
+    wanted=("parse_duration","zone","_hm","_local_instant","next_every","quiet_end")
+    defs={n.name:n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in wanted}
+    const=[n for n in tree.body if isinstance(n,ast.Assign) and len(n.targets)==1 and isinstance(n.targets[0],ast.Name) and n.targets[0].id=="_DURATION"]
+    if set(defs)!=set(wanted) or len(const)!=1 or any(n.decorator_list for n in defs.values()):return hb_note("HOLD",reason="pure_functions")
+    selected="\n\n".join(ast.get_source_segment(source,n) for n in [const[0]]+[defs[k] for k in wanted])
+    (stage/"schedule_local.py").write_text('"""MSW extraction of pinned Apache-2.0 Heartbeat2 scheduling functions; all watcher and model code omitted."""\nfrom datetime import datetime, timedelta, tzinfo\nimport math, re\nfrom zoneinfo import ZoneInfo\n\n'+selected+"\n")
+    (stage/"LICENSE").write_bytes(inputs["LICENSE"])
+    (stage/"MSW_MODIFICATIONS.md").write_text("Limited offline preview of Heartbeat2 0.5.10, copyright Electric Sheep. Retains six pinned original scheduling functions and the fixed duration regex; replaces root and manifest. Removes the scheduler, hooks, watchers, provider calls, messages and automatic tasks. Upstream Apache-2.0 license retained. Revision: "+HB_REV+"\n")
+    for p in stage.glob("*.py"):compile(p.read_bytes(),p.name,"exec")
+    verdict=scan_plugin(stage)
+    if verdict.verdict!="safe":return hb_note("HOLD",reason="local_scanner_"+verdict.verdict)
+    stagehash=digest_folder(stage);localrec=dict(rec)
+    localrec.update(msw_local_variant="heartbeat2-schedule-preview-v1",msw_upstream_revision=HB_REV,msw_tree_sha256=stagehash)
+    oldstate=STATE
+    try:
+        globals()["STATE"]=HB_STATE
+        loaded,why,count=test(name,stage,localrec)
+    finally:globals()["STATE"]=oldstate
+    if not loaded or count!=1:return hb_note("HOLD",reason="isolated_registration",registered=count,detail=str(why)[:120])
+    env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(work),HERMES_HOME=str(work),PYTHONDONTWRITEBYTECODE="1",HERMES_ENABLE_PROJECT_PLUGINS="0",NO_COLOR="1",LANG="C.UTF-8")
+    probe=subprocess.run([str(VENV),"-I","-B","-u","-c",HB_FIXTURE,str(stage)],cwd=work,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=27)
+    if probe.returncode!=0 or b"MSWHEARTBEAT_FIXTURE_OK 10/10" not in probe.stdout:
+        diag=probe.stdout.decode("utf-8","replace")[-5000:]
+        kinds=re.findall(r"(?m)^(AssertionError|PermissionError|ImportError|ModuleNotFoundError|RuntimeError|AttributeError|ValueError|TypeError|FileNotFoundError|ZoneInfoNotFoundError|SyntaxError|KeyError|IndexError|OSError)(?::|$)",diag)
+        return hb_note("HOLD",reason="offline_fixture",returncode=probe.returncode,error_type=kinds[-1] if kinds else "unknown")
+    if digest_folder(stage)!=stagehash or config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):return hb_note("HOLD",reason="concurrent_change")
+    target=roundtrip_yaml().load(original.decode("utf-8-sig"));expected=copy.deepcopy(initial)
+    for obj in (target,expected):
+        obj["plugins"]["enabled"]=enabled+[name]
+        if obj["plugins"].get("entries") is None:obj["plugins"]["entries"]={}
+        obj["plugins"]["entries"][name]={"granted_capabilities":[],"allow_tool_override":False}
+    buf=io.StringIO();roundtrip_yaml().dump(target,buf);new=buf.getvalue().encode()
+    if safe_load(new)!=expected:return hb_note("HOLD",reason="config_roundtrip")
+    new_meta=dict(meta);new_meta[name]=localrec;new_meta_bytes=json.dumps(new_meta,ensure_ascii=False,sort_keys=True).encode()
+    (work/"config.before").write_bytes(original);(work/"metadata.before").write_bytes(metaraw)
+    hb_note("TEST_PASS",source_files=len(inputs),registered=count,fixture="schedule_preview_10_of_10",scanner=PLUGIN_SCANNER_VERSION)
+    installed=False
+    try:
+        if config.read_bytes()!=original or metadata.read_bytes()!=metaraw or os.path.lexists(dest):raise ValueError("concurrent_change")
+        os.rename(stage,dest);installed=True
+        atomic(metadata,new_meta_bytes,metaraw);atomic(config,new,original)
+        selection=read_home_selection(HOME).get("plugins",{})
+        if name not in (selection.get("enabled") or []) or safe_load(config.read_bytes())!=expected or json.loads(metadata.read_text())!=new_meta or digest_folder(dest)!=stagehash:raise ValueError("readback")
+        receipt={"name":name,"version":"0.5.10+msw.1","state":"configured_enabled","upstream_revision":HB_REV,"tree_sha256":stagehash,"registered":count,"fixture":"schedule_preview_10_of_10","readback":"OK"}
+        with (HB_STATE/"receipt.json").open("x") as f:json.dump(receipt,f,sort_keys=True)
+    except Exception as exc:
+        try:
+            if config.read_bytes()==new:atomic(config,original,new)
+            if config.read_bytes()==original and metadata.read_bytes()==new_meta_bytes:atomic(metadata,metaraw,new_meta_bytes)
+            if installed and config.read_bytes()==original and metadata.read_bytes()==metaraw and digest_folder(dest)==stagehash:os.rename(dest,work/"rolled_back_heartbeat_preview")
+            hb_note("ROLLBACK",reason=type(exc).__name__,config_restored=config.read_bytes()==original,metadata_restored=metadata.read_bytes()==metaraw)
+        except Exception as e:hb_note("HOLD",reason="rollback_requires_review",detail=type(e).__name__)
+        return
+    hb_note("PRODUCTION_ENABLED",name=name,version="0.5.10+msw.1",registered=count,readback="OK",mode="manual_schedule_preview_only",other_settings_preserved=True)
+
+if __name__=="__main__":
+    try:activate_heartbeat_preview()
+    except Exception as exc:hb_note("STOP",reason=type(exc).__name__)
+
+
+
+# Read-only prerequisites for still-staged plugins. No key access or provider calls.
+if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
+    try:
+        from importlib.metadata import version,PackageNotFoundError
+        deps={}
+        for package in ("tenuo","path-jail","opentelemetry-api","opentelemetry-sdk","opentelemetry-exporter-otlp-proto-http","opentelemetry-exporter-otlp-proto-grpc","langfuse","requests","icalendar","jsonschema","PyYAML","python-dateutil"):
+            try:deps[package]=version(package)
+            except PackageNotFoundError:deps[package]=None
+        binaries={n:bool(shutil.which(n)) for n in ("blender","snyk","bwrap","node","npx")}
+        print("MSWNEXT15_PREREQUISITES",json.dumps(dict(dependencies=deps,binaries=binaries),sort_keys=True),flush=True)
+    except Exception as exc:print("MSWNEXT15_PREREQUISITES HOLD",type(exc).__name__,flush=True)
