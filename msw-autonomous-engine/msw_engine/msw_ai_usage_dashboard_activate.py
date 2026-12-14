@@ -115,12 +115,42 @@ mod.get_hermes_home=lambda:root
 mod.get_default_hermes_root=lambda:root
 app=FastAPI()
 allowed=False
-@app.middleware("http")
-async def local_test_scope(request,call_next):
-    request.state.fixture_authorized=allowed
-    return await call_next(request)
 app.include_router(mod.router)
-with TestClient(app) as c:
+# Raw ASGI wrapper for the synthetic admission context. Avoid BaseHTTPMiddleware
+# task groups, which obscure the original route exception. Production still
+# delegates authorization to the actual Hermes host helper.
+def summarize(exc):
+    pending=[exc];rows=[]
+    while pending and len(rows)<8:
+        x=pending.pop(0)
+        children=getattr(x,"exceptions",None)
+        if isinstance(children,(tuple,list)) and children:
+            pending.extend(children);continue
+        row={"type":type(x).__name__}
+        if isinstance(x,PermissionError):
+            if str(x) in ("production_home","offline_fixture"):row["gate"]=str(x)
+        if isinstance(x,NameError):
+            value=getattr(x,"name",None)
+            if isinstance(value,str) and value.isidentifier() and len(value)<=60:row["name"]=value
+        loc=[]
+        tb=x.__traceback__
+        while tb:
+            filename=tb.tb_frame.f_code.co_filename
+            if filename=="<string>" or filename==str(api):
+                loc.append({"source":"fixture" if filename=="<string>" else "dashboard","line":tb.tb_lineno,"function":tb.tb_frame.f_code.co_name[:60]})
+            tb=tb.tb_next
+        row["locations"]=loc[-6:]
+        rows.append(row)
+    return rows
+async def local_test_scope(scope,receive,send):
+    if scope["type"]=="http":
+        scope={**scope,"state":{**scope.get("state",{}),"fixture_authorized":allowed}}
+    try:
+        await app(scope,receive,send)
+    except BaseException as exc:
+        print("MSWAUM_FIXTURE_ERROR "+json.dumps(summarize(exc),sort_keys=True),flush=True)
+        raise
+with TestClient(local_test_scope) as c:
     for route in ("/health","/snapshot","/history"):
         assert c.get(route).status_code==401
     allowed=True
@@ -260,7 +290,14 @@ def main():
             diag=p.stdout.decode("utf-8","replace")[-5000:]
             errors=re.findall(r"(?m)^(AssertionError|PermissionError|ImportError|ModuleNotFoundError|RuntimeError|AttributeError|ValueError|TypeError|FileNotFoundError|SyntaxError|KeyError|IndexError|OSError|ExceptionGroup)(?::|$)",diag)
             lines=re.findall(r'(?m)^\s*File "<string>", line (\d{1,5})(?:,|$)',diag)
-            return note("HOLD",reason="isolated_dashboard_fixture",returncode=p.returncode,error_type=errors[-1] if errors else "unknown",fixture_line=int(lines[-1]) if lines else 0)
+            traces=re.findall(r"(?m)^MSWAUM_FIXTURE_ERROR (\[[^\r\n]+\])$",diag)
+            safe_trace=[]
+            if traces:
+                try:
+                    parsed=json.loads(traces[-1])
+                    if isinstance(parsed,list):safe_trace=parsed[:8]
+                except (ValueError,TypeError):pass
+            return note("HOLD",reason="isolated_dashboard_fixture",returncode=p.returncode,error_type=errors[-1] if errors else "unknown",fixture_line=int(lines[-1]) if lines else 0,route_diagnostic=safe_trace)
         if legacy.digest_folder(stage)!=stagehash or cfg.read_bytes()!=raw or metadata.read_bytes()!=metaraw or os.path.lexists(dest):return note("HOLD",reason="concurrent_change")
         target=roundtrip_yaml().load(raw.decode("utf-8-sig"));expected=copy.deepcopy(initial)
         for obj in (target,expected):
