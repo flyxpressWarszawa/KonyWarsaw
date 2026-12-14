@@ -113,7 +113,11 @@ def activate_one(name,d,legacy):
         receipts=[json.loads(line) for line in legacy.safe_bytes(ATLAS/'receipts.jsonl').decode().splitlines() if line.strip()]
         if not any(x.get('plugin')==name and x.get('revision')==rev and x.get('status')=='VERIFIED' for x in receipts):
             return note('HOLD',name,reason='verified_receipt_missing')
-        if scan_plugin(source).verdict!='safe':
+        source_scan=scan_plugin(source)
+        if source_scan.verdict!='safe':
+            # Diagnostics only. Never load or execute blocked upstream sources.
+            notes=[str(getattr(f,'pattern_id','unknown'))[:60] for f in getattr(source_scan,'findings',[])][:8]
+            note('SOURCE_SCAN',name,verdict=str(source_scan.verdict)[:24],pattern_ids=notes)
             return note('HOLD',name,reason='source_scanner')
         for other in plugins.iterdir():
             if not legacy.pdir(other):continue
