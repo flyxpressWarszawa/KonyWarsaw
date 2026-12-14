@@ -58,14 +58,10 @@ def history(
     payload["row_count"]=0
     return {"ok":True,"history":payload}
 '''
-FIXTURE=r'''import hashlib,importlib.util,json,os,sqlite3,sys,time,types
+FIXTURE=r'''import asyncio,hashlib,importlib.util,json,os,sqlite3,sys,time,types
 from pathlib import Path
+from urllib.parse import urlsplit
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from starlette.requests import Request
-from hermes_cli.plugin_host_http_auth import admitted_for_sensitive_route
-# Preload host constants and the TestClient's local async backend before the
-# audit hook. This process has a synthetic HOME and no provider credentials.
 import hermes_constants
 import anyio._backends._asyncio
 import sysconfig
@@ -80,45 +76,7 @@ for key in ("stdlib","platstdlib","purelib","platlib"):
     rel=candidate.relative_to(prod/"tools").parts
     if len(rel)>=2 and (rel[0]=="python" or rel[0].startswith("python-3.14.9")):
         runtime_dirs.append(candidate)
-db=root/"state.db"
-now=time.time()
-with sqlite3.connect(db) as con:
-    con.execute("CREATE TABLE sessions (id TEXT, source TEXT, model TEXT, billing_provider TEXT, started_at REAL, ended_at REAL, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, reasoning_tokens INTEGER, api_call_count INTEGER, secret_marker TEXT)")
-    con.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",("fixture_session_PRIVATE1234567890","telegram","fixture_private_model","fixture_provider",now-60,now-30,120,40,20,10,7,2,"DO_NOT_EXPOSE"))
-before=hashlib.sha256(db.read_bytes()).hexdigest()
-# The actual host's admission helper is used in production; here the private
-# authenticated IPC state is simulated, never by a user-controlled header.
-auth=types.ModuleType("hermes_cli.plugin_host_http_auth")
-auth.admitted_for_sensitive_route=lambda req:getattr(req.state,"fixture_authorized",False) is True
-sys.modules["hermes_cli.plugin_host_http_auth"]=auth
-def guard(event,args):
-    if event in ("socket.connect","socket.sendto","socket.getaddrinfo","subprocess.Popen","os.system","os.fork","os.exec","os.posix_spawn"):
-        raise PermissionError("offline_fixture")
-    if event=="open" and args and isinstance(args[0],str) and args[0].startswith(str(prod)+"/"):
-        # Permit read-only imports from the installed interpreter's exact
-        # library directories, never config, state DBs, credentials or logs.
-        path=Path(args[0])
-        mode=args[1] if len(args)>1 else None
-        flags=args[2] if len(args)>2 and isinstance(args[2],int) else 0
-        readonly=mode in (None,"r","rb") and not flags&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND)
-        resolved=path.resolve()
-        rel=path.relative_to(prod).parts
-        if (readonly and path.suffix in (".py",".pyc",".so",".pth",".pyi")
-            and not set(rel)&{".ssh",".aws","vault","secrets",".."}
-            and any(path.is_relative_to(rt) and resolved.is_relative_to(rt) for rt in runtime_dirs)):
-            return
-        raise PermissionError("production_home")
-sys.addaudithook(guard)
-spec=importlib.util.spec_from_file_location("msw_aum_fixture",api)
-mod=importlib.util.module_from_spec(spec);sys.modules[spec.name]=mod;spec.loader.exec_module(mod)
-mod.get_hermes_home=lambda:root
-mod.get_default_hermes_root=lambda:root
-app=FastAPI()
-allowed=False
-app.include_router(mod.router)
-# Raw ASGI wrapper for the synthetic admission context. Avoid BaseHTTPMiddleware
-# task groups, which obscure the original route exception. Production still
-# delegates authorization to the actual Hermes host helper.
+phase="fixture_setup"
 def summarize(exc):
     pending=[exc];rows=[]
     while pending and len(rows)<8:
@@ -127,47 +85,108 @@ def summarize(exc):
         if isinstance(children,(tuple,list)) and children:
             pending.extend(children);continue
         row={"type":type(x).__name__}
-        if isinstance(x,PermissionError):
-            if str(x) in ("production_home","offline_fixture"):row["gate"]=str(x)
+        if isinstance(x,PermissionError) and str(x) in ("production_home","offline_fixture"):row["gate"]=str(x)
         if isinstance(x,NameError):
             value=getattr(x,"name",None)
             if isinstance(value,str) and value.isidentifier() and len(value)<=60:row["name"]=value
-        loc=[]
-        tb=x.__traceback__
+        loc=[];tb=x.__traceback__
         while tb:
             filename=tb.tb_frame.f_code.co_filename
             if filename=="<string>" or filename==str(api):
                 loc.append({"source":"fixture" if filename=="<string>" else "dashboard","line":tb.tb_lineno,"function":tb.tb_frame.f_code.co_name[:60]})
             tb=tb.tb_next
-        row["locations"]=loc[-6:]
-        rows.append(row)
+        row["locations"]=loc[-6:];rows.append(row)
     return rows
-async def local_test_scope(scope,receive,send):
-    if scope["type"]=="http":
-        scope={**scope,"state":{**scope.get("state",{}),"fixture_authorized":allowed}}
-    try:
-        await app(scope,receive,send)
-    except BaseException as exc:
-        print("MSWAUM_FIXTURE_ERROR "+json.dumps(summarize(exc),sort_keys=True),flush=True)
-        raise
-with TestClient(local_test_scope) as c:
+def check(value,label):
+    if not value:raise AssertionError(label)
+def guard(event,args):
+    if event in ("socket.connect","socket.sendto","socket.getaddrinfo","subprocess.Popen","os.system","os.fork","os.exec","os.posix_spawn"):
+        raise PermissionError("offline_fixture")
+    if event=="open" and args and isinstance(args[0],str) and args[0].startswith(str(prod)+"/"):
+        path=Path(args[0]);mode=args[1] if len(args)>1 else None
+        flags=args[2] if len(args)>2 and isinstance(args[2],int) else 0
+        readonly=mode in (None,"r","rb") and not flags&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND)
+        resolved=path.resolve();rel=path.relative_to(prod).parts
+        if (readonly and path.suffix in (".py",".pyc",".so",".pth",".pyi")
+            and not set(rel)&{".ssh",".aws","vault","secrets",".."}
+            and any(path.is_relative_to(rt) and resolved.is_relative_to(rt) for rt in runtime_dirs)):
+            return
+        raise PermissionError("production_home")
+async def request(app,url,authorized=False):
+    # Direct ASGI protocol, no HTTP client, TCP server, lifespan task group or
+    # credentials. The trusted IPC decision is supplied only by the fixture.
+    target=urlsplit(url)
+    scope={"type":"http","asgi":{"version":"3.0","spec_version":"2.4"},
+        "http_version":"1.1","method":"GET","scheme":"http","path":target.path,
+        "raw_path":target.path.encode(),"query_string":target.query.encode(),
+        "root_path":"","headers":[(b"host",b"fixture.invalid")],
+        "client":("127.0.0.1",1),"server":("fixture.invalid",80),
+        "state":{"fixture_authorized":authorized}}
+    messages=[];sent=False
+    async def receive():
+        nonlocal sent
+        if not sent:
+            sent=True
+            return {"type":"http.request","body":b"","more_body":False}
+        return {"type":"http.disconnect"}
+    async def send(message):
+        messages.append(message)
+    await app(scope,receive,send)
+    starts=[m for m in messages if m["type"]=="http.response.start"]
+    check(len(starts)==1,"one_response")
+    body=b"".join(m.get("body",b"") for m in messages if m["type"]=="http.response.body")
+    return starts[0]["status"],json.loads(body) if body else {},body
+async def exercise():
+    global phase
+    db=root/"state.db"
+    now=time.time()
+    with sqlite3.connect(db) as con:
+        con.execute("CREATE TABLE sessions (id TEXT, source TEXT, model TEXT, billing_provider TEXT, started_at REAL, ended_at REAL, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, reasoning_tokens INTEGER, api_call_count INTEGER, secret_marker TEXT)")
+        con.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",("fixture_session_PRIVATE1234567890","telegram","fixture_private_model","fixture_provider",now-60,now-30,120,40,20,10,7,2,"DO_NOT_EXPOSE"))
+    before=hashlib.sha256(db.read_bytes()).hexdigest()
+    phase="import_dashboard"
+    auth=types.ModuleType("hermes_cli.plugin_host_http_auth")
+    auth.admitted_for_sensitive_route=lambda req:getattr(req.state,"fixture_authorized",False) is True
+    sys.modules["hermes_cli.plugin_host_http_auth"]=auth
+    sys.addaudithook(guard)
+    spec=importlib.util.spec_from_file_location("msw_aum_fixture",api)
+    mod=importlib.util.module_from_spec(spec);sys.modules[spec.name]=mod;spec.loader.exec_module(mod)
+    mod.get_hermes_home=lambda:root
+    mod.get_default_hermes_root=lambda:root
+    app=FastAPI();app.include_router(mod.router)
+    phase="unauthorized_routes"
     for route in ("/health","/snapshot","/history"):
-        assert c.get(route).status_code==401
-    allowed=True
-    assert c.get("/health").json()["mode"]=="msw_current_profile_aggregate"
-    assert c.get("/snapshot").json()["account"]["available"] is False
-    assert c.get("/history?scope=all").status_code==422
-    r=c.get("/history?days=7&scope=current")
-    assert r.status_code==200
-    h=r.json()["history"]
-    assert h["available"] is True and h["profile_scope"]=="current"
-    assert h["totals"]["input_tokens"]==120 and h["totals"]["output_tokens"]==40
-    assert h["totals"]["total_tokens"]==190 and h["totals"]["api_calls"]==2
-    assert h["rows"]==[] and h["profiles"]==[] and h["row_count"]==0
-    assert "PRIVATE" not in r.text and "fixture_private_model" not in r.text and "DO_NOT_EXPOSE" not in r.text
-    assert h["series"]["points"] and sum(x["total_tokens"] for x in h["series"]["points"])==190
-    assert c.get("/history?days=91").status_code==422
-assert hashlib.sha256(db.read_bytes()).hexdigest()==before
+        status,_,_=await request(app,route)
+        check(status==401,"unauthorized_route")
+    phase="authorized_health"
+    status,obj,_=await request(app,"/health",True)
+    check(status==200 and obj["mode"]=="msw_current_profile_aggregate","health")
+    phase="disabled_provider"
+    status,obj,_=await request(app,"/snapshot",True)
+    check(status==200 and obj["account"]["available"] is False,"no_provider")
+    phase="cross_profile_denial"
+    status,_,_=await request(app,"/history?scope=all",True)
+    check(status==422,"cross_profile_denial")
+    phase="history_aggregation"
+    status,obj,body=await request(app,"/history?days=7&scope=current",True)
+    check(status==200,"history_status")
+    h=obj["history"]
+    check(h["available"] is True and h["profile_scope"]=="current","history_available")
+    check(h["totals"]["input_tokens"]==120 and h["totals"]["output_tokens"]==40,"input_output")
+    check(h["totals"]["total_tokens"]==190 and h["totals"]["api_calls"]==2,"total_calls")
+    check(h["rows"]==[] and h["profiles"]==[] and h["row_count"]==0,"no_individual_rows")
+    check(not any(x in body for x in (b"PRIVATE",b"fixture_private_model",b"DO_NOT_EXPOSE")),"no_private_fields")
+    check(h["series"]["points"] and sum(x["total_tokens"] for x in h["series"]["points"])==190,"history_series")
+    phase="input_limit"
+    status,_,_=await request(app,"/history?days=91",True)
+    check(status==422,"input_limit")
+    phase="database_unchanged"
+    check(hashlib.sha256(db.read_bytes()).hexdigest()==before,"database_unchanged")
+try:
+    asyncio.run(exercise())
+except BaseException as exc:
+    print("MSWAUM_FIXTURE_ERROR "+json.dumps([{"phase":phase,"causes":summarize(exc)}],sort_keys=True),flush=True)
+    raise SystemExit(1)
 print("MSWAUM_FIXTURE_OK 12/12")
 '''
 def note(event,**detail):
@@ -287,7 +306,7 @@ def main():
         env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(fixture),HERMES_HOME=str(fixture),NO_COLOR="1",LANG="C.UTF-8",PYTHONDONTWRITEBYTECODE="1",PYTHONNOUSERSITE="1",HERMES_ENABLE_PROJECT_PLUGINS="0")
         p=subprocess.run([str(VENV),"-I","-B","-u","-c",FIXTURE,str(fixture),str(stage/"dashboard/plugin_api.py")],env=env,cwd=fixture,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=35)
         if p.returncode!=0 or b"MSWAUM_FIXTURE_OK 12/12" not in p.stdout:
-            diag=p.stdout.decode("utf-8","replace")[-5000:]
+            diag=p.stdout.decode("utf-8","replace")[-16000:]
             errors=re.findall(r"(?m)^(AssertionError|PermissionError|ImportError|ModuleNotFoundError|RuntimeError|AttributeError|ValueError|TypeError|FileNotFoundError|SyntaxError|KeyError|IndexError|OSError|ExceptionGroup)(?::|$)",diag)
             lines=re.findall(r'(?m)^\s*File "<string>", line (\d{1,5})(?:,|$)',diag)
             traces=re.findall(r"(?m)^MSWAUM_FIXTURE_ERROR (\[[^\r\n]+\])$",diag)
