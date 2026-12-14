@@ -78,7 +78,8 @@ def main() -> int:
 
         # Bounded maintenance of disposable local caches only. The worker's
         # primary job queue is never blocked by filesystem inventory.
-        if not args.once and os.environ.get("RENDER_SERVICE_ID") == "srv-dbltdb9srm7s73ec0v00":
+        if not args.once:
+            startup_event("disk_housekeeping_guard", service_id_present=bool(os.environ.get("RENDER_SERVICE_ID")), mount_present=Path("/var/data/msw-hermes").is_dir())
             import threading
 
             def _disk_housekeeping_task():
