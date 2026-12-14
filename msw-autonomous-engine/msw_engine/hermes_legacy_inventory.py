@@ -102,3 +102,27 @@ def main():
 if __name__=="__main__":
     try: main()
     except Exception as exc: info("ERROR",type(exc).__name__)
+
+    # A direct, isolated startup invocation (unlike the child worker,
+    # this script inherits the Render service identity).
+    if os.getenv("RENDER_SERVICE_ID") == "srv-dbltdb9srm7s73ec0v00":
+        try:
+            from importlib.util import module_from_spec, spec_from_file_location
+            source = Path(__file__).resolve().with_name("disk_housekeeping.py")
+            if not source.is_file() or source.is_symlink():
+                info("DISK_HOUSEKEEPING", "source_missing")
+            else:
+                spec = spec_from_file_location("msw_disk_housekeeping_once", source)
+                if spec is None or spec.loader is None:
+                    info("DISK_HOUSEKEEPING", "loader_missing")
+                else:
+                    module = module_from_spec(spec)
+                    spec.loader.exec_module(module)
+                    outcome = module.run_once()
+                    info("DISK_HOUSEKEEPING", {
+                        "state": outcome.get("state"),
+                        "deleted_cache_files": outcome.get("deleted_cache_files", 0),
+                        "available_delta_bytes": outcome.get("available_delta_bytes", 0),
+                    })
+        except Exception as exc:
+            info("DISK_HOUSEKEEPING_ERROR", type(exc).__name__)
