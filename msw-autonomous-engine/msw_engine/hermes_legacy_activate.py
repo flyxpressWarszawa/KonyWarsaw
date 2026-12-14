@@ -2863,3 +2863,20 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
         binaries={n:bool(shutil.which(n)) for n in ("blender","snyk","bwrap","node","npx")}
         print("MSWNEXT15_PREREQUISITES",json.dumps(dict(dependencies=deps,binaries=binaries),sort_keys=True),flush=True)
     except Exception as exc:print("MSWNEXT15_PREREQUISITES HOLD",type(exc).__name__,flush=True)
+
+
+# MSW Atlas: reverse-order twenty previously verified but still isolated plugins.
+# Intentionally enable *restricted manual local adapters*, not external upstream
+# provider/channel/telephony/payment capabilities. Each candidate is separately
+# scanned, offline-tested and atomically read back with an on-disk receipt.
+if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
+    try:
+        _reverse_script=Path(__file__).with_name("msw_atlas_reverse20_20261214.py")
+        if _reverse_script.is_file() and not _reverse_script.is_symlink() and 14000 < _reverse_script.stat().st_size < 65000:
+            _result=subprocess.run([sys.executable,"-I","-B","-u",str(_reverse_script)],
+                stdin=subprocess.DEVNULL,timeout=490,check=False)
+            print("MSWATLAS20_DRIVER "+json.dumps({"exit":_result.returncode}),flush=True)
+        else:
+            print("MSWATLAS20_DRIVER HOLD source_guard",flush=True)
+    except Exception as _exc:
+        print("MSWATLAS20_DRIVER HOLD "+type(_exc).__name__,flush=True)
