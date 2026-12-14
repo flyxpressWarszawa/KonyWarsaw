@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {normalise, routeSkill} from '../skill-match.mjs';
+import {normalise, routeSkill, adaptCatalogRecord} from '../skill-match.mjs';
 
 const skills = [
   {id:'repair-estimate-reviewer',title:'Review automotive repair estimates',description:'Vehicle car repairs scope diagnostic estimates and quote',domain:'automotive',repo:'shoka-jp/automotive-ai-skills',sha:'90ec36d0'},
@@ -52,4 +52,51 @@ test('rejects invalid and oversized inputs without throwing', () => {
 test('duplicates by slug do not appear in results', () => {
   const s = [skills[3], structuredClone(skills[3])];
   assert.equal(routeSkill('formularz form',s).matches.length,1);
+});
+
+const sha='a'.repeat(40);
+const pinnedRow={name:'form-handling',title:'Walidacja formularza',repo:'example/skills',license:'MIT',url:`https://github.com/example/skills/blob/${sha}/skills/form/SKILL.md`};
+test('accepts name-based catalogue rows and retains pinned source', () => {
+  const row=adaptCatalogRecord(pinnedRow);
+  assert.equal(row.id,'form-handling');
+  assert.equal(row.sha,sha);
+  assert.equal(row.path,'skills/form/SKILL.md');
+  assert.equal(row.license,'MIT');
+  assert.equal(row.pinned,true);
+  const r=routeSkill('napraw formularz ze zdjęciami i przekazaniem do bazy',[pinnedRow]);
+  assert.equal(r.matches[0].id,'form-handling');
+  assert.equal(r.matches[0].reviewRequired,true);
+});
+test('rejects unsafe, unpinned and mismatched source URLs', () => {
+  for(const url of ['https://evil.example/x','https://github.com/example/skills/blob/main/skills/form/SKILL.md',pinnedRow.url+'?x=1']) assert.equal(adaptCatalogRecord({...pinnedRow,url}),null);
+  assert.equal(adaptCatalogRecord({...pinnedRow,repo:'other/skills'}),null);
+});
+test('missing welding evidence yields no match instead of generic quote', () => {
+  assert.equal(routeSkill('Mobilny spawacz wycena naprawy bramy',skills.filter(s=>s.id!=='welding-quote')).status,'NO_MATCH');
+});
+test('same name with distinct provenance is retained for comparison, then collapsed in result', () => {
+  const a={...pinnedRow}, b={...pinnedRow,repo:'example/other',url:pinnedRow.url.replace('example/skills','example/other'),title:'Formularz zgłoszenia i baza CRM'};
+  assert.notEqual(adaptCatalogRecord(a).identity,adaptCatalogRecord(b).identity);
+  const r=routeSkill('formularz przekazaniem do bazy',[a,b]);
+  assert.equal(r.matches.length,1);
+  assert.equal(r.matches[0].repo,'example/other');
+});
+test('repository automotive context is not silently selected for a generic estimate', () => {
+  const generic={name:'quote-drafter',title:'Opracowanie kosztorysu'};
+  const auto={name:'repair-estimate-reviewer',title:'Kontrola kosztorysu naprawy i zakresu zgody klienta',repo:'example/automotive-skills'};
+  const r=routeSkill('klient przysłał kosztorys, sprawdź zakres naprawy',[generic,auto]);
+  assert.equal(r.matches[0].id,'quote-drafter');
+  assert.equal(r.matches.some(x=>x.id===auto.name),false);
+});
+test('estimate review does not choose an email drafting skill without email intent', () => {
+  const r=routeSkill('klient przysłał kosztorys, sprawdź zakres naprawy',[
+    {name:'quote-email',title:'Projekt wiadomości z wyceną dla klienta'},
+    {name:'proposal-and-quote-drafter',title:'Opracowanie oferty i kosztorysu z notatek'}]);
+  assert.equal(r.matches[0].id,'proposal-and-quote-drafter');
+});
+test('form repair prioritises validation and error handling over conversion', () => {
+  const r=routeSkill('napraw formularz ze zdjęciami i przekazaniem do bazy',[
+    {name:'form-cro',title:'Optymalizacja formularza zgłoszenia serwisowego'},
+    {name:'form-handling',title:'Walidacja formularza, obsługa błędów i zachowanie wpisanych danych'}]);
+  assert.equal(r.matches[0].id,'form-handling');
 });
