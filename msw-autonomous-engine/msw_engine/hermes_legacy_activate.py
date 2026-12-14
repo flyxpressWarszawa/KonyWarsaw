@@ -2927,3 +2927,140 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
             print("MSWCUASAFE_DRIVER HOLD source_guard",flush=True)
     except Exception as _cua_err:
         print("MSWCUASAFE_DRIVER HOLD "+type(_cua_err).__name__,flush=True)
+
+
+# MSW bundled discovery and native security-guidance admission. No new packages.
+BUNDLE_STATE=BASE/"msw-native-bundled-audit-20261214-r1"
+BUNDLE_PINS={"plugin.yaml":"0224a28029806e272d26670eeb7acf5bd56b7010","__init__.py":"e3c5645248695c5ed17aafee90ad4fa02df242ee","patterns.py":"b1403264b5e5b8365c7b08103e9eb6c52ac34bfe","LICENSE":"d645695673349e3947e8e5ae42332d0ac3164cd7"}
+BUNDLE_FIXTURE=r'''import importlib.util,json,logging,os,re,sys,typing
+from pathlib import Path
+src=Path(sys.argv[1]).resolve()
+allowed={str(src/n) for n in ('__init__.py','patterns.py','plugin.yaml','LICENSE')}
+def audit(event,args):
+    if event.startswith(('socket.','subprocess.','sqlite3.')) or event in ('os.system','os.fork','os.exec','os.posix_spawn','os.rename','os.remove','os.mkdir'):
+        raise PermissionError('offline_fixture')
+    if event=='open':
+        if len(args)>2 and isinstance(args[2],int) and args[2]&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND):
+            raise PermissionError('write_fixture')
+        if isinstance(args[0],str):
+            p=str(Path(args[0]).resolve())
+            if p.startswith('/var/data/msw-hermes/home/') and p not in allowed:
+                raise PermissionError('production_home')
+sys.addaudithook(audit)
+spec=importlib.util.spec_from_file_location('msw_native_security_fixture',src/'__init__.py',submodule_search_locations=[str(src)])
+m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=m;spec.loader.exec_module(m)
+class C:
+    def __init__(self):self.hooks={}
+    def register_hook(self,n,f):
+        assert n not in self.hooks
+        self.hooks[n]=f
+ctx=C();m.register(ctx)
+assert set(ctx.hooks)=={'pre_tool_call','transform_tool_result'}
+assert len(m._COMPILED)==25
+f=ctx.hooks['transform_tool_result'];pre=ctx.hooks['pre_tool_call']
+safe={'path':'synthetic.py','content':'print("MSW test")'}
+unsafe={'path':'synthetic.py','content':'yaml.load(untrusted)'}
+assert f(tool_name='write_file',args=safe,result='ok') is None
+out=f(tool_name='write_file',args=unsafe,result='ok')
+assert out.startswith('ok') and 'unsafe_yaml_load' in out
+assert pre(tool_name='write_file',args=unsafe) is None
+assert f(tool_name='read_file',args=unsafe,result='ok') is None
+assert f(tool_name='write_file',args=unsafe,result='{"error":"synthetic"}') is None
+assert f(tool_name='write_file',args=unsafe,result={'ok':True}) is None
+assert f(tool_name='patch',args={'path':'synthetic.py','new_string':'verify=False'},result='ok') is not None
+assert f(tool_name='skill_manage',args={'file_path':'fixture.py','file_content':'pickle.load(x)'},result='ok') is not None
+print('MSWBUNDLED_FIXTURE_OK 10/10')
+'''
+
+def bundled_note(event,**details):
+    print("MSWBUNDLED20261214",event,json.dumps(details,sort_keys=True,ensure_ascii=True,separators=(",",":"))[:6500],flush=True)
+
+def msw_audit_and_admit_bundled():
+    if os.getenv("RENDER_SERVICE_ID")!=SERVICE:return
+    import copy
+    from hermes_yaml import safe_load,roundtrip_yaml
+    from hermes_cli.plugins import get_bundled_plugins_dir,VALID_HOOKS
+    from hermes_cli.plugins_discovery import collect_directory_manifests,resolve_manifest_winners,gate_manifest
+    from hermes_cli.plugins_loader import _plugin_home_scope
+    from tools.plugin_guard import scan_plugin,PLUGIN_SCANNER_VERSION
+    from pm.plugins_state import read_home_selection
+    os.umask(0o077)
+    if not pdir(HOME) or not pdir(BASE) or not VENV.is_file():return bundled_note("HOLD",reason="runtime_paths")
+    cfg=HOME/"config.yaml"
+    if cfg.resolve()!=cfg:return bundled_note("HOLD",reason="profile_config_path")
+    BUNDLE_STATE.mkdir(mode=0o700,exist_ok=True)
+    if not pdir(BUNDLE_STATE) or BUNDLE_STATE.stat().st_uid!=os.geteuid() or BUNDLE_STATE.stat().st_mode&0o077:return bundled_note("HOLD",reason="state_permissions")
+    with os.fdopen(os.open(BUNDLE_STATE/"lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600),"w") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        original=safe_bytes(cfg);initial=safe_load(original)
+        if not isinstance(initial,dict) or not isinstance(initial.get("plugins"),dict):return bundled_note("HOLD",reason="config_shape")
+        ps=initial["plugins"];enabled=ps.get("enabled");disabled=ps.get("disabled") or []
+        if not isinstance(enabled,list) or any(type(x) is not str for x in enabled) or not isinstance(disabled,list) or any(type(x) is not str for x in disabled):return bundled_note("HOLD",reason="selection_shape")
+        quarantined=ps.get("disabled_by_update") or []
+        if not isinstance(quarantined,list) or any(type(x) is not str for x in quarantined):return bundled_note("HOLD",reason="quarantine_shape")
+        with _plugin_home_scope(HOME):
+            winners=resolve_manifest_winners(collect_directory_manifests())
+        rows=[];missing=[];disabled_names=[]
+        for key,m in sorted(winners.items()):
+            if not isinstance(key,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,127}",key):continue
+            if m.source=="bundled":
+                gate=gate_manifest(m,set(disabled)|set(quarantined),set(enabled))
+                rows.append(dict(name=key,kind=m.kind,selected=key in enabled or m.name in enabled,action=gate.action))
+            elif m.source=="user":
+                if key in disabled or m.name in disabled or key in quarantined or m.name in quarantined:disabled_names.append(key)
+                elif key not in enabled and m.name not in enabled:missing.append(key)
+        bundled_note("INVENTORY",bundled=rows,user_manifests=sum(m.source=="user" for m in winners.values()),user_not_selected=missing,user_disabled=disabled_names,explicit_selections=len(set(enabled)))
+        name="security-guidance";m=winners.get(name)
+        if m is None or m.source!="bundled" or not m.path:return bundled_note("HOLD",name=name,reason="missing_or_shadowed")
+        if name in disabled or name in quarantined:return bundled_note("HOLD",name=name,reason="owner_or_quarantine")
+        if re.search(rb"(?im)^\s*scan_on_install:\s*(false|no|off|0)\b",original):return bundled_note("HOLD",name=name,reason="scanner_off")
+        if any(os.getenv(k,"").lower() in {"1","true","yes","on"} for k in ("SECURITY_GUIDANCE_BLOCK","SECURITY_GUIDANCE_DISABLE")):
+            return bundled_note("HOLD",name=name,reason="existing_security_mode")
+        if not {"msw-control","msw-server-agents"}.issubset(set(enabled)):return bundled_note("HOLD",name=name,reason="core_controls")
+        if name not in enabled and name in (ps.get("entries") or {}):return bundled_note("HOLD",name=name,reason="existing_operator_settings")
+        src=Path(m.path)
+        if not pdir(src) or src!=get_bundled_plugins_dir().resolve()/name:return bundled_note("HOLD",name=name,reason="source_path")
+        if m.version!="0.1.0" or m.kind!="standalone" or m.requires_env or m.python_dependencies or m.capabilities or m.provides_tools or set(m.provides_hooks)!={"pre_tool_call","transform_tool_result"}:
+            return bundled_note("HOLD",name=name,reason="manifest_drift")
+        if not set(m.provides_hooks).issubset(VALID_HOOKS):return bundled_note("HOLD",name=name,reason="runtime_hooks")
+        for filename,pin in BUNDLE_PINS.items():
+            f=src/filename
+            if f.resolve()!=f or inbox_blob(safe_bytes(f))!=pin:return bundled_note("HOLD",name=name,reason="source_pin",file=filename)
+        report=scan_plugin(src)
+        if report.verdict!="safe":return bundled_note("HOLD",name=name,reason="source_scanner",verdict=report.verdict,scanner=PLUGIN_SCANNER_VERSION)
+        source_hash=digest_folder(src)
+        receipt=BUNDLE_STATE/"receipt.json"
+        if receipt.exists():
+            r=json.loads(safe_bytes(receipt))
+            if name in enabled and r.get("tree_sha256")==source_hash:return bundled_note("DONE",name=name,reason="existing_verified_receipt")
+            return bundled_note("HOLD",name=name,reason="receipt_drift")
+        work=Path(tempfile.mkdtemp(prefix="probe-",dir=BUNDLE_STATE))
+        env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(work),HERMES_HOME=str(work),LANG="C.UTF-8",NO_COLOR="1",PYTHONDONTWRITEBYTECODE="1",PYTHONNOUSERSITE="1",HERMES_ENABLE_PROJECT_PLUGINS="0")
+        p=subprocess.run([str(VENV),"-I","-B","-u","-c",BUNDLE_FIXTURE,str(src)],env=env,cwd=work,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=27)
+        if p.returncode!=0 or b"MSWBUNDLED_FIXTURE_OK 10/10" not in p.stdout:
+            diag=p.stdout.decode("utf-8","replace")[-5000:]
+            kinds=re.findall(r"(?m)^(AssertionError|PermissionError|ImportError|ModuleNotFoundError|RuntimeError|AttributeError|ValueError|TypeError|FileNotFoundError|SyntaxError|KeyError|IndexError|OSError)(?::|$)",diag)
+            return bundled_note("HOLD",name=name,reason="offline_fixture",returncode=p.returncode,error_type=kinds[-1] if kinds else "unknown")
+        bundled_note("TEST_PASS",name=name,source="bundled",version=m.version,fixture="10/10",hooks=2,rules=25,scanner=PLUGIN_SCANNER_VERSION)
+        if cfg.read_bytes()!=original or digest_folder(src)!=source_hash:return bundled_note("HOLD",name=name,reason="concurrent_change")
+        if name in enabled:return bundled_note("ALREADY_CONFIGURED",name=name,source="bundled",readback="OK",hooks=2)
+        target=roundtrip_yaml().load(original.decode("utf-8-sig"));expected=copy.deepcopy(initial)
+        for obj in (target,expected):
+            obj["plugins"]["enabled"]=enabled+[name]
+        buf=io.StringIO();roundtrip_yaml().dump(target,buf);after=buf.getvalue().encode()
+        if safe_load(after)!=expected:return bundled_note("HOLD",name=name,reason="roundtrip")
+        (work/"config.before").write_bytes(original)
+        try:
+            if digest_folder(src)!=source_hash:raise ValueError("source_drift")
+            atomic(cfg,after,original)
+            actual=read_home_selection(HOME)
+            if actual!=expected or gate_manifest(m,set(disabled)|set(quarantined),set(actual["plugins"]["enabled"])).action!="load":raise ValueError("readback")
+            with receipt.open("x") as f:json.dump(dict(name=name,version=m.version,state="configured_enabled",readback="OK",tree_sha256=source_hash,source="bundled",fixture="10/10"),f,sort_keys=True)
+        except Exception as exc:
+            if cfg.read_bytes()==after:atomic(cfg,original,after)
+            return bundled_note("ROLLBACK",name=name,reason=type(exc).__name__)
+        bundled_note("PRODUCTION_ENABLED",name=name,version=m.version,source="bundled",readback="OK",mode="warnings_only",hooks=2,rules=25,other_settings_preserved=True)
+
+if __name__=="__main__":
+    try:msw_audit_and_admit_bundled()
+    except Exception as exc:bundled_note("STOP",reason=type(exc).__name__)
