@@ -110,6 +110,19 @@ class HermesBusinessPolicyTests(unittest.TestCase):
         row['worker_share_pct'] = 70
         self.assertFalse(review('settlement_calculation', row).permitted)
 
+    def test_assignment_without_job_code(self):
+        # The CRM creates a job code only after exact acceptance by both sides.
+        row = proof('job_assignment')
+        row.pop('job_code')
+        self.assertTrue(review('job_assignment', row).permitted)
+        row.pop('case_id')
+        self.assertFalse(review('job_assignment', row).permitted)
+
+    def test_completion_cannot_skip_job_code(self):
+        row = proof('job_completion')
+        row.pop('job_code')
+        self.assertFalse(review('job_completion', row).permitted)
+
     def test_never_transfer_money(self):
         row = proof('settlement_calculation')
         row['owner_approved'] = True
