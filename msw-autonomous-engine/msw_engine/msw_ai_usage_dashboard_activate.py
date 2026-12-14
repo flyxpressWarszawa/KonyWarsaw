@@ -64,7 +64,22 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 from hermes_cli.plugin_host_http_auth import admitted_for_sensitive_route
+# Preload host constants and the TestClient's local async backend before the
+# audit hook. This process has a synthetic HOME and no provider credentials.
+import hermes_constants
+import anyio._backends._asyncio
+import sysconfig
 root=Path(sys.argv[1]);api=Path(sys.argv[2])
+prod=Path("/var/data/msw-hermes/home")
+runtime_dirs=[]
+for key in ("stdlib","platstdlib","purelib","platlib"):
+    candidate=sysconfig.get_path(key)
+    if not candidate:continue
+    candidate=Path(candidate).resolve()
+    if not candidate.is_relative_to(prod/"tools"):continue
+    rel=candidate.relative_to(prod/"tools").parts
+    if len(rel)>=2 and (rel[0]=="python" or rel[0].startswith("python-3.14.9")):
+        runtime_dirs.append(candidate)
 db=root/"state.db"
 now=time.time()
 with sqlite3.connect(db) as con:
@@ -79,7 +94,19 @@ sys.modules["hermes_cli.plugin_host_http_auth"]=auth
 def guard(event,args):
     if event in ("socket.connect","socket.sendto","socket.getaddrinfo","subprocess.Popen","os.system","os.fork","os.exec","os.posix_spawn"):
         raise PermissionError("offline_fixture")
-    if event=="open" and args and isinstance(args[0],str) and args[0].startswith("/var/data/msw-hermes/home/"):
+    if event=="open" and args and isinstance(args[0],str) and args[0].startswith(str(prod)+"/"):
+        # Permit read-only imports from the installed interpreter's exact
+        # library directories, never config, state DBs, credentials or logs.
+        path=Path(args[0])
+        mode=args[1] if len(args)>1 else None
+        flags=args[2] if len(args)>2 and isinstance(args[2],int) else 0
+        readonly=mode in (None,"r","rb") and not flags&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND)
+        resolved=path.resolve()
+        rel=path.relative_to(prod).parts
+        if (readonly and path.suffix in (".py",".pyc",".so",".pth",".pyi")
+            and not set(rel)&{".ssh",".aws","vault","secrets",".."}
+            and any(path.is_relative_to(rt) and resolved.is_relative_to(rt) for rt in runtime_dirs)):
+            return
         raise PermissionError("production_home")
 sys.addaudithook(guard)
 spec=importlib.util.spec_from_file_location("msw_aum_fixture",api)
