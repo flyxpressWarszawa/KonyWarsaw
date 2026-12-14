@@ -2898,3 +2898,17 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
             print("MSWATLASFINAL10_DRIVER HOLD source_guard",flush=True)
     except Exception as _last10_err:
         print("MSWATLASFINAL10_DRIVER HOLD "+type(_last10_err).__name__,flush=True)
+
+
+# Palisade: upgrade from a local preview to the actual documented public DNS
+# MCP read endpoint only. No account, writes, credentials or model sampling.
+if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
+    try:
+        _public=Path(__file__).with_name("msw_palisade_public_activate.py")
+        if _public.is_file() and not _public.is_symlink() and inbox_blob(safe_bytes(_public,limit=40000))=="d09222f5eedd6e012e3825a9f433c004627b016a":
+            _public_run=subprocess.run([sys.executable,"-I","-B","-u",str(_public)],stdin=subprocess.DEVNULL,timeout=60,check=False)
+            print("MSWPALISADE_DRIVER",json.dumps({"exit":_public_run.returncode}),flush=True)
+        else:
+            print("MSWPALISADE_DRIVER HOLD source_guard",flush=True)
+    except Exception as _public_error:
+        print("MSWPALISADE_DRIVER HOLD",type(_public_error).__name__,flush=True)
