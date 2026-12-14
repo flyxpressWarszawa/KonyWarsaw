@@ -3230,6 +3230,20 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
         print("MSWHERMES0234ADAPTER_DRIVER HOLD",type(_adapter_exc).__name__,flush=True)
 
 
+# Read-only cutover preflight: migration and old-reader test on private copy.
+if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
+    try:
+        _cutover=Path(__file__).with_name("msw_hermes_0234_cutover_preflight.py")
+        if _cutover.is_file() and not _cutover.is_symlink() and inbox_blob(safe_bytes(_cutover,limit=35000))=="edab64bc937c1640625749b148e1c2e495ae8361":
+            _cutover_env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(BASE),LANG="C.UTF-8",PYTHONNOUSERSITE="1",PYTHONDONTWRITEBYTECODE="1",HERMES_ENABLE_PROJECT_PLUGINS="0",RENDER_SERVICE_ID=SERVICE)
+            _cutover_run=subprocess.run([sys.executable,"-I","-B","-u",str(_cutover)],env=_cutover_env,stdin=subprocess.DEVNULL,timeout=260,check=False)
+            print("MSWHERMES0234CUTOVER_DRIVER",json.dumps({"exit":_cutover_run.returncode}),flush=True)
+        else:
+            print("MSWHERMES0234CUTOVER_DRIVER HOLD source_guard",flush=True)
+    except Exception as _cutover_exc:
+        print("MSWHERMES0234CUTOVER_DRIVER HOLD",type(_cutover_exc).__name__,flush=True)
+
+
 # Static staging of version-blocked Atlas source trees against the pinned
 # official 0.23.4 plugin API. No upstream code execution or engine switch.
 if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
