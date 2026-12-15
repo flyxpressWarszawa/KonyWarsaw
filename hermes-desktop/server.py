@@ -34,6 +34,45 @@ async def gate(request,handler):
     response.headers['X-Frame-Options']='DENY'
     return response
 
+
+# Stateless owner-only speech turns. The existing worker accepts text only.
+# No access to Chromium actions, tools, phone calls or paid model fallbacks.
+async def voice_turn(request):
+    if (request.headers.get('Origin') or request.query_string or len(SECRET) < 32 or
+        not hmac.compare_digest(request.headers.get('Authorization','').encode(),
+                                ('Bearer '+SECRET).encode())):
+        raise web.HTTPForbidden()
+    if request.content_type!='application/json' or (request.content_length or 0)>14000:
+        raise web.HTTPBadRequest()
+    data=await request.json()
+    if type(data) is not dict or set(data)!={'messages'}:
+        raise web.HTTPBadRequest()
+    msgs=data['messages']
+    if type(msgs) is not list or len(msgs) not in (1,3,5,7,9):
+        raise web.HTTPBadRequest()
+    cleaned=[]
+    for i,turn in enumerate(msgs):
+        if (type(turn) is not dict or set(turn)!={'role','content'} or
+                turn['role']!=('assistant' if i%2 else 'user') or
+                type(turn['content']) is not str or len(turn['content'])>550 or
+                not turn['content'].strip()):
+            raise web.HTTPBadRequest()
+        cleaned.append({'role':turn['role'],'content':turn['content'].strip()})
+    cleaned[-1]['content']=('Rozmowa głosowa z właścicielem MSW. Odpowiedz tylko po polsku, '
+      'w jednym lub dwóch krótkich zdaniach, bez formatowania. Nie wykonujesz czynności, '
+      'nie ustalasz cen ani terminów. Pytanie: '+cleaned[-1]['content'])
+    try:
+        # central.infer uses only the signed private queue to the on-disk Qwen.
+        answer=await asyncio.wait_for(central.infer(cleaned),timeout=65)
+    except (RuntimeError,asyncio.TimeoutError):
+        return web.json_response({'error':'voice_unavailable'},status=503)
+    if not isinstance(answer,str) or not answer.strip() or '<think' in answer.lower():
+        return web.json_response({'error':'voice_unavailable'},status=503)
+    answer=' '.join(answer.split())
+    if len(answer)>520:
+        answer=answer[:515].rsplit(' ',1)[0]+'…'
+    return web.json_response({'answer':answer,'engine':'msw-local-qwen3-v1'})
+
 async def health(request):
     ready=len(PROCS)==3 and all(p.returncode is None for p in PROCS)
     return web.json_response({'ready':ready},status=200 if ready else 503)
@@ -327,6 +366,7 @@ async def cleanup(app):
 
 app=web.Application(middlewares=[gate],client_max_size=40000)
 for path in central.ROUTES: app.router.add_post(path,central.transfer)
+app.router.add_post('/voice/v1/turn',voice_turn)
 app.router.add_get('/health',health);app.router.add_get('/',home);app.router.add_post('/session',session)
 app.router.add_get('/launch',launch);app.router.add_post('/api',api);app.router.add_get('/websockify',socket)
 app.router.add_static('/', '/usr/share/novnc/',show_index=False)
