@@ -386,6 +386,19 @@ if __name__ == "__main__":
                     stdin=subprocess.DEVNULL, timeout=100, check=False,
                 )
                 print("MSW_PR63_ENTRY_BOOT " + json.dumps({"returncode": result.returncode}), flush=True)
+                if result.returncode == 0 and os.getenv("MSW_HERMES_POLICY_ENABLED") == "1":
+                    try:
+                        planner = Path(__file__).resolve().with_name("crm_router_native.py")
+                        pid = os.getppid()
+                        start = (Path("/proc") / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()[19]
+                        if planner.is_file() and planner.resolve() == planner and pid > 1:
+                            subprocess.Popen([str(PY), "-I", "-B", "-u", str(planner), "--loop", str(pid), start],
+                                             stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+                            print("MSW_CRM_ROUTER BOOT launched", flush=True)
+                        else:
+                            print("MSW_CRM_ROUTER HOLD missing_source", flush=True)
+                    except Exception as exc:
+                        print("MSW_CRM_ROUTER HOLD " + type(exc).__name__, flush=True)
             else:
                 print("MSW_PR63_ENTRY_BOOT HOLD missing_source", flush=True)
         except Exception as exc:
