@@ -5,7 +5,6 @@ Never alter the existing router, customer channels, permissions, model configura
 from __future__ import annotations
 import fcntl, hashlib, json, os, re, stat, subprocess, sys, tempfile
 from pathlib import Path
-import yaml
 SERVICE='srv-dbltdb9srm7s73ec0v00'
 BASE=Path('/var/data/msw-hermes');HOME=BASE/'home';PY=BASE/'envs/v0.23.0-2bd378ed1b8d/bin/python'
 STATE=BASE/'msw-pr63-native-entry-20261215';NAME='msw-router-pr63-entry';RELEASE='msw-skills-router-pl-pr63'
@@ -29,9 +28,19 @@ def pinned(root,pins,private=False):
     req(realdir(root) or (root.is_dir() and root.resolve()==root),'SOURCE_DIR')
     files={n:read(root/n,private) for n in pins};req(all(sha(files[n])==h for n,h in pins.items()),'SOURCE_PIN');return files
 
+def _yaml_codec():
+    # Hermes has a pinned YAML 1.1 parser; PyYAML is only the local test fallback.
+    try:
+        from hermes_yaml import safe_load, roundtrip_yaml
+        return safe_load, lambda text:roundtrip_yaml().compose(text)
+    except ModuleNotFoundError:
+        if os.getenv('RENDER_SERVICE_ID')==SERVICE:raise
+        import yaml
+        return yaml.safe_load,yaml.compose
+
 def append_enabled(raw):
     """Preserve bytes/comments; add exactly one sequence line; reject unfamiliar layouts."""
-    text=raw.decode('utf-8');cfg=yaml.safe_load(text);node=yaml.compose(text)
+    safe_load,compose=_yaml_codec();text=raw.decode('utf-8');cfg=safe_load(text);node=compose(text)
     req(isinstance(cfg,dict) and isinstance(cfg.get('plugins'),dict),'CONFIG_SHAPE')
     p=cfg['plugins'];enabled=p.get('enabled');disabled=p.get('disabled',[]);entries=p.get('entries',{})
     req(isinstance(enabled,list) and enabled and all(isinstance(z,str) for z in enabled) and len(set(enabled))==len(enabled),'ENABLED_SHAPE')
@@ -39,13 +48,13 @@ def append_enabled(raw):
     req(not isinstance(entries.get(NAME),dict) or entries[NAME].get('enabled') is not False,'EXPLICIT_DISABLED')
     if NAME in enabled:return raw,False
     def mapping(n,key):
-        req(isinstance(n,yaml.MappingNode),'MAPPING');matches=[v for k,v in n.value if k.value==key];req(len(matches)==1,'KEY');return matches[0]
-    seq=mapping(mapping(node,'plugins'),'enabled');req(isinstance(seq,yaml.SequenceNode) and not seq.flow_style and seq.value,'LAYOUT')
-    last=seq.value[-1];req(isinstance(last,yaml.ScalarNode) and last.start_mark.line==last.end_mark.line,'LAYOUT')
+        req(getattr(n,'id',None)=='mapping','MAPPING');matches=[v for k,v in n.value if k.value==key];req(len(matches)==1,'KEY');return matches[0]
+    seq=mapping(mapping(node,'plugins'),'enabled');req(getattr(seq,'id',None)=='sequence' and not seq.flow_style and seq.value,'LAYOUT')
+    last=seq.value[-1];req(getattr(last,'id',None)=='scalar' and last.start_mark.line==last.end_mark.line,'LAYOUT')
     lines=text.splitlines(keepends=True);idx=last.start_mark.line;line=lines[idx];prefix=re.match(r'^(\s*)-\s+',line);req(prefix is not None and line.endswith('\n'),'LAYOUT')
     nl='\r\n' if line.endswith('\r\n') else '\n';indent=prefix.group(1);req('\n' not in indent and '\r' not in indent,'LAYOUT')
-    lines.insert(idx+1,indent+'- '+NAME+nl);new=''.join(lines).encode();expected=yaml.safe_load(text);expected['plugins']['enabled'].append(NAME)
-    req(yaml.safe_load(new)==expected,'CONFIG_SEMANTIC');return new,True
+    lines.insert(idx+1,indent+'- '+NAME+nl);new=''.join(lines).encode();expected=safe_load(text);expected['plugins']['enabled'].append(NAME)
+    req(safe_load(new)==expected,'CONFIG_SEMANTIC');return new,True
 
 TRIAL=r'''
 import json,sys
@@ -63,9 +72,9 @@ def run(text,platform='cli',parent=''):
     if len(blocks)!=1 or not blocks[0].startswith('MSW ROUTER —'):raise SystemExit(6)
     return json.loads(blocks[0][blocks[0].index('{'):])
 valid=[('Dobierz instrukcję dla zadania: Napraw formularz ze zdjęciami i walidacją błędów.','CANDIDATES_ONLY','form-handling'),('MSW ROUTER: Zaplanuj pozycjonowanie lokalne strony serwisu technicznego w Warszawie.','CANDIDATES_ONLY','programmatic-seo'),('MSW ROUTER: Zweryfikuj otrzymaną wycenę naprawy jacuzzi.','NO_MATCH',None),('MSW ROUTER: Zdiagnozuj awarię samochodu i jacuzzi.','NO_MATCH',None),('MSW ROUTER: Wyślij SMS do klienta.','NO_MATCH',None),('MSW ROUTER: test@example.invalid, napraw formularz','PRIVATE_INPUT_REFUSED',None),('MSW ROUTER:','INVALID_INPUT',None)]
-for q,expected,candidate in valid:
+for idx,(q,expected,candidate) in enumerate(valid):
     x=run(q)
-    if not x or x['status']!=expected or x['candidateIds']!=([candidate] if candidate else []) or x['actionsExecuted'] or x['modelCalls'] or x['costUsd'] or not x['reviewRequired']:raise SystemExit(7)
+    if not x or x['status']!=expected or x['candidateIds']!=([candidate] if candidate else []) or x['actionsExecuted'] or x['modelCalls'] or x['costUsd'] or not x['reviewRequired']:raise SystemExit(20+idx)
 for q,platform,parent in [('Napraw formularz','cli',''),('MSW ROUTER: Napraw formularz','telegram',''),('MSW ROUTER: Napraw formularz','api_server',''),('MSW ROUTER: Napraw formularz','cli','parent')]:
     if run(q,platform,parent) is not None:raise SystemExit(8)
 print('MSW_PR63_ENTRY_TRIAL '+json.dumps({'nativeHook':True,'nativePlugin':True,'hookCases':len(valid)+4,'modelCalls':0,'externalActions':False,'mode':'isolated_native_core'},sort_keys=True))
@@ -98,7 +107,9 @@ def run():
     with os.fdopen(os.open(STATE/'lock',os.O_CREAT|os.O_WRONLY|os.O_NOFOLLOW,0o600),'w') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         cfg=HOME/'config.yaml';old=read(cfg,True);updated,changed=append_enabled(old);dest=HOME/'plugins'/NAME
+        print('MSW_PR63_ENTRY PHASE native_trial',flush=True)
         proof=trial(files,catalog)
+        print('MSW_PR63_ENTRY PHASE native_trial_passed',flush=True)
         created=False
         if os.path.lexists(dest):req(pinned(dest,PINS,True)==files,'EXISTING_CONFLICT')
         else:
@@ -112,7 +123,7 @@ def run():
             else:req(read(backup,True)==old,'BACKUP_CONFLICT')
             replace_config(cfg,old,updated)
         else:req(read(cfg,True)==old,'CONFIG_CONFLICT')
-        req(pinned(dest,PINS,True)==files and yaml.safe_load(read(cfg,True))['plugins']['enabled'].count(NAME)==1,'PRODUCTION_READBACK')
+        req(pinned(dest,PINS,True)==files and _yaml_codec()[0](read(cfg,True))['plugins']['enabled'].count(NAME)==1,'PRODUCTION_READBACK')
         print('MSW_PR63_ENTRY VERIFIED '+json.dumps(dict(proof,created=created,enabled=True,configDelta='single_plugin_enable' if changed else 'none',catalogUntouched=True,customerChannelsChanged=False),sort_keys=True),flush=True)
 
 if __name__=='__main__':
