@@ -29,6 +29,18 @@ def pinned(root,pins,private=False):
     req(realdir(root) or (root.is_dir() and root.resolve()==root),'SOURCE_DIR')
     files={n:read(root/n,private) for n in pins};req(all(sha(files[n])==h for n,h in pins.items()),'SOURCE_PIN');return files
 
+def identity(client):
+    status=client.call('status')
+    req(isinstance(status,dict) and status.get('agentId')=='hermes-render-central' and status.get('paused') is False,'REGISTRY_IDENTITY')
+
+def registry_client():
+    client_dir=BASE/'msw-ai-registry';req(realdir(client_dir),'REGISTRY_DIR')
+    src=client_dir/'hermes_panel_client.py'
+    req(src.is_file() and src.resolve()==src and src.stat().st_uid==os.geteuid(),'REGISTRY_CLIENT')
+    if str(client_dir) not in sys.path:sys.path.append(str(client_dir))
+    from hermes_panel_client import Client
+    return Client()
+
 def _yaml_codec():
     # Hermes has a pinned YAML 1.1 parser; PyYAML is only the local test fallback.
     try:
@@ -154,6 +166,7 @@ def swap_init(dest,expected,new):
 
 def run():
     req(os.getenv('RENDER_SERVICE_ID')==SERVICE,'SERVICE');os.umask(0o077);req(all(realdir(p) for p in (BASE,HOME,HOME/'plugins',HOME/'skills')),'HOME');req(PY.is_file(),'PYTHON')
+    client=registry_client();identity(client)
     files=pinned(Path(__file__).resolve().with_name('plugin'),PINS);catalog=pinned(HOME/'skills'/RELEASE,ROUTER_PINS,True)
     STATE.mkdir(mode=0o700,exist_ok=True);req(realdir(STATE),'STATE')
     with os.fdopen(os.open(STATE/'lock',os.O_CREAT|os.O_WRONLY|os.O_NOFOLLOW,0o600),'w') as lock:
@@ -166,6 +179,7 @@ def run():
         proof=trial(files,catalog)
         print('MSW_PR63_ENTRY PHASE router12_native_trial_passed',flush=True)
         req(read(cfg,True)==old and read(dest/'__init__.py',True)==previous,'CONCURRENT_CHANGE')
+        identity(client)
         migrated=sha(previous)==OLD_INIT
         if migrated:
             backup=STATE/'__init__.py.before-msw12'
@@ -187,3 +201,4 @@ if __name__=='__main__':
     try:run()
     except Exception as e:
         code=str(e);print('MSW_PR63_ENTRY HOLD '+(code if type(e) is ValueError and re.fullmatch(r'[A-Z_0-9-]{1,60}',code) else type(e).__name__),flush=True);sys.exit(1)
+
