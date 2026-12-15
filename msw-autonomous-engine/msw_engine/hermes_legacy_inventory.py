@@ -230,3 +230,20 @@ if __name__=="__main__":
                     })
         except Exception as exc:
             info("DISK_CLEANUP_R6_ERROR", type(exc).__name__)
+
+    # MSW PR63: additive Polish metadata router; the inventory hook already runs
+    # in the background. Failed installation must not stop the pinned supervisor.
+    if os.getenv("RENDER_SERVICE_ID") == "srv-dbltdb9srm7s73ec0v00":
+        try:
+            import sys
+            installer = Path(__file__).resolve().with_name("router_pr63") / "install_router_pr63.py"
+            if installer.is_file() and installer.resolve() == installer:
+                proc = subprocess.run(
+                    [sys.executable, "-I", "-B", "-u", str(installer)],
+                    stdin=subprocess.DEVNULL, timeout=600, check=False,
+                )
+                info("PR63_NATIVE_INSTALL", {"returncode": proc.returncode})
+            else:
+                info("PR63_NATIVE_INSTALL", {"state": "HOLD", "reason": "missing_source"})
+        except Exception as exc:
+            info("PR63_NATIVE_INSTALL", {"state": "HOLD", "reason": type(exc).__name__})
