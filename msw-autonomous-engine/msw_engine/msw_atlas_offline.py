@@ -98,5 +98,69 @@ def main():
         rows=audit(OUT,specs)
         print('MSWATLASOFFLINE VERIFIED',json.dumps(dict(profile='isolated-0.23.4',packages=rows,production_enabled=0)),flush=True)
 
+
+# Install exact binary distributions into the offline profile, not the live
+# interpreter. Verify wheel RECORDs and names without importing plugin code.
+def prepare_libraries():
+    import base64,csv,subprocess
+    from importlib.metadata import distributions
+    from packaging.utils import canonicalize_name
+    state=PY.parent
+    paths=[state/'pinned-tools/uv',BASE/'envs/v0.23.0-2bd378ed1b8d/bin/uv',BASE/'home/tools/uv/bin/uv',BASE/'home/tools/uv',BASE/'bin/uv',Path('/usr/local/bin/uv')]
+    env=dict(PATH='/usr/local/bin:/usr/bin:/bin',HOME=str(OUT),UV_NO_CONFIG='1',UV_NO_PROGRESS='1',UV_PYTHON_DOWNLOADS='never',UV_HTTP_RETRIES='1',UV_HTTP_TIMEOUT='15',LANG='C.UTF-8')
+    uv=None
+    for p in paths:
+        if p.is_file() and os.access(p,os.X_OK) and (p.resolve().is_relative_to(BASE) or p.resolve().is_relative_to(Path('/usr'))):
+            if subprocess.run([str(p),'--version'],env=env,capture_output=True,timeout=5).stdout.startswith(b'uv 0.13.5'):
+                uv=str(p);break
+    targets={'PyYAML':'6.0.3'}
+    targets.update(dict(d.split('==') for d in DEPS['agentiker-code-intel'] if '==' in d))
+    def confirm(dest,name,ver):
+        need(dest.resolve()==dest and dest.is_dir())
+        ds=list(distributions(path=[str(dest)]))
+        need(len(ds)==1 and canonicalize_name(ds[0].name)==canonicalize_name(name) and ds[0].version==ver)
+        rows=ds[0].read_text('RECORD')
+        need(rows)
+        count=0
+        for rel,h,n in csv.reader(rows.splitlines()):
+            path=dest/rel
+            need(path.resolve().is_relative_to(dest) and path.is_file() and not path.is_symlink())
+            if not h:
+                need(path.name=='RECORD' or path.suffix=='.pyc')
+                continue
+            need(h.startswith('sha256=') and path.stat().st_size==int(n))
+            need(base64.urlsafe_b64encode(hashlib.sha256(path.read_bytes()).digest()).decode().rstrip('=')==h[7:])
+            count+=1
+        need(count>0)
+    root=OUT/'libraries'
+    root.mkdir(exist_ok=True,mode=0o700)
+    need(root.resolve()==root)
+    done=[];held={}
+    receipt=root/'install-v1.json'
+    prior=json.loads(read(receipt)) if receipt.is_file() else {}
+    for name,ver in targets.items():
+        dest=root/(name+'-'+ver)
+        try:
+            if not os.path.lexists(dest):
+                if prior:held[name]='held_previous';continue
+                if not uv:held[name]='uv_not_available';continue
+                if shutil.disk_usage(BASE).free<1200000000:held[name]='reserve';continue
+                with tempfile.TemporaryDirectory(dir=root,prefix='.install-') as tmp:
+                    trial=Path(tmp)/'lib'
+                    cmd=[uv,'pip','install','--python',str(PY/'bin/python'),'--target',str(trial),'--no-cache','--no-deps','--no-build','--only-binary',':all:','--default-index','https://pypi.org/simple',name+'=='+ver]
+                    r=subprocess.run(cmd,cwd=tmp,env=env,stdin=subprocess.DEVNULL,capture_output=True,timeout=26)
+                    if r.returncode:
+                        held[name]='no_wheel' if b'wheel' in r.stderr.lower() else 'resolver'
+                        continue
+                    confirm(trial,name,ver)
+                    if not os.path.lexists(dest):os.rename(trial,dest)
+            confirm(dest,name,ver)
+            done.append(name)
+        except Exception as exc:held[name]=type(exc).__name__
+    if not prior:
+        with receipt.open('x') as out:json.dump(dict(verified=done,held=held),out)
+    print('MSWATLASOFFLINE LIBRARIES',json.dumps(dict(verified=done,held=held,live_changes=False)),flush=True)
+
 if __name__=='__main__':
     main()
+    prepare_libraries()
