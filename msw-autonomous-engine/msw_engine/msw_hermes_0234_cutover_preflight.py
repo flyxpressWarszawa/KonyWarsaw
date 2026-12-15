@@ -1,7 +1,7 @@
 """Pre-cutover rehearsal of the existing private session database.
 
-The live DB is opened read-only. A durable private backup and two disposable
-copies test forward migration and old-reader compatibility. Never dispatch
+Resume only on the previously verified archive. Both readers use the same
+disposable copy in sequence. Never open the live DB, dispatch
 jobs, change source/profile pins, replace a live DB, or launch a second owner.
 """
 import ast
@@ -28,7 +28,6 @@ NEWPY=STATE/"env/bin/python"
 OLD=BASE/"releases/v0.23.0-2bd378ed1b8d"
 OLDPY=BASE/"envs/v0.23.0-2bd378ed1b8d/bin/python"
 V46=BASE/"deployments/bridge-v46-supplement-ack-reconciliation-20261118"
-SOURCE=HOME/"state.db"
 DEST=STATE/"cutover-preflight-r1"
 TARGET="8fc0374447313e276f6b9a2764bfc750190c966a"
 MANIFEST="startup/chatgpt-primary-pins.json"
@@ -42,6 +41,10 @@ PINNED={MANIFEST:"581606ed491508cd72cca6f5277865d058f5693f2028c19fef9f0534ac1c1d
 NEW_ADAPTER="046150a7a9eff3e3559bc9cb407acfc41c18f477b5b00f360bc38f8eb558d68f"
 MAX_DB=250_000_000
 RESERVE=1_300_000_000
+SLACK=32_000_000
+# Existing BACKUP_VERIFIED event: archive bytes, messages and sessions.
+# The prior run did not emit a digest. Check identity across this run only.
+REVIEWED=(233820160,11453,3061)
 
 def need(ok,code):
     if not ok: raise ValueError(code)
@@ -79,26 +82,28 @@ def file_sha(p):
         for b in iter(lambda:f.read(1024*1024),b""):h.update(b)
     return h.hexdigest()
 
-def readonly(p):
-    db=sqlite3.connect(p.as_uri()+"?mode=ro",uri=True,timeout=4)
+def readonly(p,immutable=False):
+    uri=p.as_uri()+"?mode=ro"+("&immutable=1" if immutable else "")
+    db=sqlite3.connect(uri,uri=True,timeout=4)
     db.execute("PRAGMA query_only=ON")
     return db
 
 def room(required):
     need(shutil.disk_usage(BASE).free>=RESERVE+required,"disk_reserve")
 
-def backup(source,target):
-    file_info(source,MAX_DB)
+def working_copy(source,target):
+    info=file_info(source,MAX_DB)
     need(not os.path.lexists(target),"backup_exists")
     started=time.monotonic()
-    with closing(readonly(source)) as src:
+    with closing(readonly(source,immutable=True)) as src:
         n=src.execute("PRAGMA page_count").fetchone()[0]*src.execute("PRAGMA page_size").fetchone()[0]
-        need(0<n<=MAX_DB,"database_size")
-        room(n*4+10_000_000)
+        need(0<n==info.st_size<=MAX_DB,"database_size")
+        # One copy plus space for a full journal or WAL during the probes.
+        room(n+MAX_DB+SLACK)
         def progress(status,remaining,total):
             need(time.monotonic()-started<55,"backup_deadline")
             need(total*src_page<=MAX_DB,"backup_size")
-            room(0)
+            room(remaining*src_page+MAX_DB+SLACK)
         src_page=src.execute("PRAGMA page_size").fetchone()[0]
         with closing(sqlite3.connect(str(target),timeout=4)) as dst:
             src.backup(dst,pages=256,progress=progress,sleep=.05)
@@ -106,8 +111,8 @@ def backup(source,target):
     need(file_info(target,MAX_DB).st_size>0,"backup_empty")
     with target.open("rb") as f:os.fsync(f.fileno())
 
-def fingerprint(path):
-    with closing(readonly(path)) as db:
+def fingerprint(path,immutable=False):
+    with closing(readonly(path,immutable)) as db:
         need(db.execute("PRAGMA integrity_check").fetchone()==("ok",),"database_integrity")
         cols={r[1] for r in db.execute("PRAGMA table_info(messages)")}
         wanted=("id","session_id","role","content","tool_calls","timestamp","active","finish_reason")
@@ -119,6 +124,18 @@ def fingerprint(path):
             need(n<=2_000_000,"message_count_limit")
         sessions=db.execute("SELECT count(*) FROM sessions").fetchone()[0]
         return {"messages":n,"sessions":sessions,"messages_sha256":h.hexdigest()}
+
+def verified_archive(saved):
+    info=file_info(saved,MAX_DB)
+    need(info.st_size==REVIEWED[0] and not info.st_mode&0o077,"unreviewed_archive")
+    # immutable=1 must not hide a pending transaction or touch sidecar files.
+    for suffix in ("-wal","-journal"):
+        sidecar=Path(str(saved)+suffix)
+        if os.path.lexists(sidecar):file_info(sidecar,0)
+    digest=file_sha(saved)
+    before=fingerprint(saved,immutable=True)
+    need((before["messages"],before["sessions"])==REVIEWED[1:],"archive_counts")
+    return before,digest
 
 PROBE=r'''import inspect,json,os,sqlite3,sys,sysconfig
 from pathlib import Path
@@ -173,14 +190,51 @@ except BaseException as e:
 def probe(python,release,root,label):
     env={"PATH":str(python.parent)+":/usr/local/bin:/usr/bin:/bin","HOME":str(root),"HERMES_HOME":str(root),
          "TMPDIR":str(root),"LANG":"C.UTF-8","PYTHONNOUSERSITE":"1","PYTHONDONTWRITEBYTECODE":"1","HERMES_ENABLE_PROJECT_PLUGINS":"0"}
-    p=subprocess.run([str(python),"-I","-B","-u","-c",PROBE,str(release),str(root)],
-        cwd=root,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=75)
-    lines=p.stdout.decode("utf-8","replace").splitlines()
+    room(MAX_DB+SLACK)
+    with subprocess.Popen([str(python),"-I","-B","-u","-c",PROBE,str(release),str(root)],
+            cwd=root,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT) as p:
+        deadline=time.monotonic()+75
+        try:
+            while True:
+                room(SLACK)
+                need(time.monotonic()<deadline,"probe_deadline")
+                try:
+                    output,_=p.communicate(timeout=.2)
+                    break
+                except subprocess.TimeoutExpired:pass
+        except BaseException:
+            p.kill()
+            p.wait()
+            raise
+    room(SLACK)
+    lines=output.decode("utf-8","replace").splitlines()
     ok=p.returncode==0 and "CUTOVER_COPY_OK" in lines
     if not ok:
         details=[json.loads(l.split(" ",1)[1]) for l in lines if l.startswith("CUTOVER_COPY_HOLD ")]
         note("HOLD_COPY",step=label,details=details[-1:] or [{"type":"unknown"}])
     return ok
+
+def rehearse(saved):
+    room(SLACK)
+    before,backup_sha=verified_archive(saved)
+    note("ARCHIVE_RECHECKED",database_bytes=saved.stat().st_size,sessions=before["sessions"],
+         messages=before["messages"],live_database_write=False)
+    with tempfile.TemporaryDirectory(prefix="forward-",dir=DEST) as td:
+        root=Path(td)
+        db=root/"state.db"
+        working_copy(saved,db)
+        need(fingerprint(db)==before,"copy_identity_changed")
+        # Read the actual migrated database with the old runtime, preserving
+        # its journal state. Neither runtime receives a path to the archive.
+        need(probe(NEWPY,NEW,root,"forward_0234"),"new_copy_failed")
+        file_info(db,MAX_DB)
+        need(fingerprint(db)==before,"historical_message_identity_changed")
+        need(probe(OLDPY,OLD,root,"old_reader_after_upgrade"),"rollback_reader_failed")
+        file_info(db,MAX_DB)
+        need(fingerprint(db)==before,"rollback_message_identity_changed")
+    room(SLACK)
+    need(verified_archive(saved)==(before,backup_sha),"backup_changed")
+    return before,backup_sha
 
 def main():
     need(os.getenv("RENDER_SERVICE_ID")==SERVICE,"service")
@@ -211,25 +265,8 @@ def main():
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         result=DEST/"receipt.json"; saved=DEST/"state-before.sqlite"
         if result.exists():return note("DONE",**json.loads(read(result,100000)))
-        if os.path.lexists(saved):return note("HOLD",reason="previous_backup_requires_review")
-        backup(SOURCE,saved)
-        before=fingerprint(saved);backup_sha=file_sha(saved)
-        note("BACKUP_VERIFIED",database_bytes=saved.stat().st_size,sessions=before["sessions"],messages=before["messages"],
-             live_database_write=False,manifest_entries=len(files))
-        with tempfile.TemporaryDirectory(prefix="forward-",dir=DEST) as td:
-            forward=Path(td)
-            shutil.copyfile(saved,forward/"state.db")
-            new_ok=probe(NEWPY,NEW,forward,"forward_0234")
-            if not new_ok:raise ValueError("new_copy_failed")
-            after=fingerprint(forward/"state.db")
-            need(before==after,"historical_message_identity_changed")
-            with tempfile.TemporaryDirectory(prefix="rollback-",dir=DEST) as rtd:
-                reverse=Path(rtd)
-                backup(forward/"state.db",reverse/"state.db")
-                old_ok=probe(OLDPY,OLD,reverse,"old_reader_after_upgrade")
-                need(old_ok,"rollback_reader_failed")
-                need(fingerprint(reverse/"state.db")==before,"rollback_message_identity_changed")
-        need(file_sha(saved)==backup_sha,"backup_changed")
+        if not os.path.lexists(saved):return note("HOLD",reason="reviewed_archive_missing")
+        before,backup_sha=rehearse(saved)
         # The old adapter's receipt includes the original runtime identity. A
         # source-only replacement cannot preserve receipts by changing PINS.
         # The existing historical profile stays pinned; do not rewrite it.

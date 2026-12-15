@@ -3230,11 +3230,33 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
         print("MSWHERMES0234ADAPTER_DRIVER HOLD",type(_adapter_exc).__name__,flush=True)
 
 
+
+# The pinned supervisor starts a private runtime. Use its existing native
+# bootstrap for the operator skill and readback. Never launch another worker.
+if __name__ == "__main__" and os.getenv("RENDER_SERVICE_ID") == SERVICE:
+    try:
+        _op_file = Path(__file__).with_name("hermes_operator_native.py")
+        if os.getenv("MSW_HERMES_POLICY_ENABLED") != "1":
+            print("MSW_OPERATOR HOLD policy_disabled", flush=True)
+        elif _op_file.is_symlink() or inbox_blob(safe_bytes(_op_file, limit=32000)) != "468d774213e4ff281b7fa1548af44693fe7764b6":
+            print("MSW_OPERATOR HOLD source_guard", flush=True)
+        else:
+            _op_env = dict(PATH=str(VENV.parent) + ":/usr/local/bin:/usr/bin:/bin",
+                           HOME=str(BASE), LANG="C.UTF-8", PYTHONDONTWRITEBYTECODE="1",
+                           RENDER_SERVICE_ID=SERVICE, HERMES_ENABLE_PROJECT_PLUGINS="0",
+                           MSW_HERMES_POLICY_ENABLED=os.environ["MSW_HERMES_POLICY_ENABLED"],
+                           MSW_RUNTIME_MODE="render-free")
+            _op_result = subprocess.run([sys.executable, "-I", "-B", "-u", str(_op_file), "--install"],
+                                        stdin=subprocess.DEVNULL, env=_op_env, timeout=165, check=False)
+            print("MSW_OPERATOR driver_exit", _op_result.returncode, flush=True)
+    except Exception as _op_exc:
+        print("MSW_OPERATOR HOLD", type(_op_exc).__name__, flush=True)
+
 # Read-only cutover preflight: migration and old-reader test on private copy.
 if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
     try:
         _cutover=Path(__file__).with_name("msw_hermes_0234_cutover_preflight.py")
-        if _cutover.is_file() and not _cutover.is_symlink() and inbox_blob(safe_bytes(_cutover,limit=35000))=="edab64bc937c1640625749b148e1c2e495ae8361":
+        if _cutover.is_file() and not _cutover.is_symlink() and inbox_blob(safe_bytes(_cutover,limit=35000))=="b7ad5f8abf29af72440321c888321e360d1cc8e9":
             _cutover_env=dict(PATH=str(VENV.parent)+":/usr/local/bin:/usr/bin:/bin",HOME=str(BASE),LANG="C.UTF-8",PYTHONNOUSERSITE="1",PYTHONDONTWRITEBYTECODE="1",HERMES_ENABLE_PROJECT_PLUGINS="0",RENDER_SERVICE_ID=SERVICE)
             _cutover_run=subprocess.run([sys.executable,"-I","-B","-u",str(_cutover)],env=_cutover_env,stdin=subprocess.DEVNULL,timeout=260,check=False)
             print("MSWHERMES0234CUTOVER_DRIVER",json.dumps({"exit":_cutover_run.returncode}),flush=True)
