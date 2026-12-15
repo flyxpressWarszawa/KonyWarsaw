@@ -39,3 +39,9 @@ Testy: cd msw-ai-technical-core && npm test. Wstępnie 9/9 testów nowego moduł
 ## Dodatkowe zabezpieczenia trafności
 
 Router wymaga sygnału danej dziedziny w metadanych. Dla naprawy formularza preferuje walidację, obsługę błędów i przyjęcie zgłoszenia zamiast montażu klipu wideo, marketingu lub procedury z niezwiązanej branży; nie zakłada konkretnego frameworka. Zwykła mapa nie jest mapą witryny. Przy jawnym zapytaniu o spawanie bramy lub furtki i braku specjalistycznego wyniku `NO_MATCH` może zawierać wyłącznie wskazówkę `LOCAL_WELDING_GUIDANCE_REVIEW`, z `exactMatch=false`, `reviewRequired=true` oraz `actionsExecuted=false`. Nie wskazuje ona narzędzia do wykonania, nie zmienia statusu dopasowania ani nie wywołuje lokalnego katalogu. Powiązanie z istniejącą, autoryzowaną wiedzą lokalną wymaga przeglądu integracji. Testy są syntetyczne, bez prywatnych danych katalogu.
+
+## Weryfikacja routera PL, 15.12.2026
+
+Rozdzielono zamiar, domenę i branżę oraz zastosowano wymagane sygnały kontekstu. Zwiększono limit opisu do 3000 znaków. Wyszukiwanie jawne: `skill: nazwa`. Wyniki pozostają kandydatami do przeglądu, bez wykonywania narzędzi. Przy rozpoznanej niejednoznaczności lub braku specjalisty: NO_MATCH.
+
+Testy lokalne publiczne: 75/75 (26 dotychczasowych + 49 nowych, katalog fikcyjny). Audyt prywatny: 117/117, w tym 81 etykietowanych przykładów i sprawdzenie 746/746 jawnych identyfikatorów; wynik rozwojowy, nie gwarancja produkcji. Nie publikujemy kopii prywatnego katalogu ani poleceń użytkowników. Integracja w natywnej instancji wymaga odrębnego sprawdzenia wersji i potwierdzenia działania. Nie zmieniono polityki HOLD archiwum. Bez nowych zależności, wywołań modeli ani kosztów API.
