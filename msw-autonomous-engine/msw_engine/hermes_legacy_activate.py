@@ -3285,7 +3285,7 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
     try:
         _offline=Path(__file__).with_name("msw_atlas_offline.py")
         _offline_py=BASE/"upgrade-0.23.4-8fc037444731-r1/env/bin/python"
-        if inbox_blob(safe_bytes(_offline,limit=15000))!="f4f18ad136aa86107ee147eaaea35d05b9ae9867":
+        if inbox_blob(safe_bytes(_offline,limit=15000))!="fd3754a01ca18a8bbabb6cfa2c800377f063546c":
             raise ValueError("unverified_installer")
         _offline_run=subprocess.run([str(_offline_py),"-I","-B","-u",str(_offline)],
             env=dict(PATH="/usr/bin:/bin",LANG="C.UTF-8",PYTHONNOUSERSITE="1",HERMES_ENABLE_PROJECT_PLUGINS="0"),
