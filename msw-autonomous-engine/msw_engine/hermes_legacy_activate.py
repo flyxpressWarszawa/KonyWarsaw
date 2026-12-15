@@ -3279,3 +3279,17 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
             print("MSWATLASVERSION_DRIVER HOLD source_guard",flush=True)
     except Exception as _version_exc:
         print("MSWATLASVERSION_DRIVER HOLD",type(_version_exc).__name__,flush=True)
+
+# Isolated profile for the three source-verified candidates. No production enablement.
+if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
+    try:
+        _offline=Path(__file__).with_name("msw_atlas_offline.py")
+        _offline_py=BASE/"upgrade-0.23.4-8fc037444731-r1/env/bin/python"
+        if inbox_blob(safe_bytes(_offline,limit=15000))!="a41998734ab4b3c2288770049fa8b42c4428632a":
+            raise ValueError("unverified_installer")
+        _offline_run=subprocess.run([str(_offline_py),"-I","-B","-u",str(_offline)],
+            env=dict(PATH="/usr/bin:/bin",LANG="C.UTF-8",PYTHONNOUSERSITE="1",HERMES_ENABLE_PROJECT_PLUGINS="0"),
+            stdin=subprocess.DEVNULL,timeout=40,check=False)
+        print("MSWATLASOFFLINE EXIT",_offline_run.returncode,flush=True)
+    except Exception as _offline_error:
+        print("MSWATLASOFFLINE HOLD",type(_offline_error).__name__,flush=True)
