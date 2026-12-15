@@ -1,0 +1,39 @@
+"""Synthetic regression tests for the isolated Atlas release inspector."""
+import importlib.util
+import pathlib
+import unittest
+
+ROOT=pathlib.Path(__file__).resolve().parent
+spec=importlib.util.spec_from_file_location("msw_atlas_worker",ROOT/"msw_atlas_worker.py")
+worker=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(worker)
+
+
+class AtlasWorkerResultTests(unittest.TestCase):
+    def test_code_intel_accepts_structured_metrics(self):
+        self.assertEqual(
+            worker.inspect_result("agentiker-code-intel",'{"total_files":3}',[],3),
+            {"files":3},
+        )
+
+    def test_code_intel_rejects_malformed_metric_fragment(self):
+        with self.assertRaisesRegex(ValueError,"metrics"):
+            worker.inspect_result(
+                "agentiker-code-intel",
+                'untrusted-prefix "total_files": 3 untrusted-suffix',
+                [],
+                3,
+            )
+
+    def test_graph_requires_every_expected_edge(self):
+        with self.assertRaisesRegex(ValueError,"graph"):
+            worker.inspect_result(
+                "agentiker-scout",
+                "flowchart LR\nalpha --> beta",
+                [("alpha","beta"),("beta","gamma")],
+                2,
+            )
+
+
+if __name__=="__main__":
+    unittest.main(verbosity=2)
