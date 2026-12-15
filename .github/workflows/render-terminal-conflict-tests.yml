@@ -1,0 +1,25 @@
+name: Render terminal conflict tests
+on:
+  pull_request:
+    paths:
+      - 'msw-autonomous-engine/msw_engine/runner.py'
+      - 'msw-autonomous-engine/tests/test_remote_terminal_conflict.py'
+      - '.github/workflows/render-terminal-conflict-tests.yml'
+permissions:
+  contents: read
+jobs:
+  conflict:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: msw-autonomous-engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile edited module
+        run: python -m py_compile msw_engine/runner.py
+      - name: Verify conflict is held
+        run: python -m unittest discover -s tests -p test_remote_terminal_conflict.py -v
