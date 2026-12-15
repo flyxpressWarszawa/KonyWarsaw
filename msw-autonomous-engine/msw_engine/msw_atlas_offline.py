@@ -136,7 +136,7 @@ def prepare_libraries():
     root.mkdir(exist_ok=True,mode=0o700)
     need(root.resolve()==root)
     done=[];held={}
-    receipt=root/'install-v1.json'
+    receipt=root/'install-v2.json'
     prior=json.loads(read(receipt)) if receipt.is_file() else {}
     for name,ver in targets.items():
         dest=root/(name+'-'+ver)
@@ -147,10 +147,10 @@ def prepare_libraries():
                 if shutil.disk_usage(BASE).free<1200000000:held[name]='reserve';continue
                 with tempfile.TemporaryDirectory(dir=root,prefix='.install-') as tmp:
                     trial=Path(tmp)/'lib'
-                    cmd=[uv,'pip','install','--python',str(PY/'bin/python'),'--target',str(trial),'--no-cache','--no-deps','--no-build','--only-binary',':all:','--default-index','https://pypi.org/simple',name+'=='+ver]
+                    cmd=[uv,'pip','install','--python',str(PY/'bin/python'),'--target',str(trial),'--no-cache','--no-deps','--only-binary',':all:','--default-index','https://pypi.org/simple',name+'=='+ver]
                     r=subprocess.run(cmd,cwd=tmp,env=env,stdin=subprocess.DEVNULL,capture_output=True,timeout=26)
                     if r.returncode:
-                        held[name]='no_wheel' if b'wheel' in r.stderr.lower() else 'resolver'
+                        held[name]=next((reason for reason in ('no solution','wheel','unexpected argument','cannot be used','certificate','failed to download','network','permission denied') if reason in r.stderr.decode('utf8','ignore').lower()),'resolver')
                         continue
                     confirm(trial,name,ver)
                     if not os.path.lexists(dest):os.rename(trial,dest)
