@@ -78,7 +78,7 @@ def main():
     env,doc=pin()
     for path,h,size in doc['target']['files']:
         source=read(RUNTIME/'release'/path)
-        require(len(source)==size and blob(source)==h,'runtime_pin')
+        require(blob(source)==h and len(source.decode('utf8').encode('utf-16-le'))==size*2,'runtime_pin')
     receipt=json.loads(read(OFF/'libraries/install-v2.json'))
     require(not receipt['held'] and len(receipt['verified'])==9,'libraries')
     libs=[str(p) for p in (OFF/'libraries').iterdir() if p.is_dir() and p.resolve()==p and any(p.name.startswith(n+'-') for n in receipt['verified'])]
