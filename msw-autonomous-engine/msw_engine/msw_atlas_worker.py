@@ -50,6 +50,11 @@ def run(name,libs):
         if event in ('os.remove','os.rmdir','os.rename','os.mkdir','os.chmod','os.truncate'):
             for path in args[:2 if event=='os.rename' else 1]:
                 if isinstance(path,(bytes,str)) and not Path(os.fsdecode(path)).resolve().is_relative_to(work):raise PermissionError('readonly')
+    # Resolve Hermes' own Git provenance before the sandbox blocks all children.
+    require(blob(read(RUNTIME/'release/hermes_cli/version_info.py'))=='d2f437147253be5daa3b35a9949ceb603abbcba9','metadata')
+    from hermes_cli.version_info import get_version_info
+    info=get_version_info()
+    require(info.base_version=='0.23.4' and info.commit=='8fc0374447313e276f6b9a2764bfc750190c966a','provenance')
     sys.addaudithook(guard)
     from hermes_cli.plugins import PluginManager
     from hermes_cli.plugins_manifest import running_hermes_version
@@ -100,7 +105,7 @@ def main():
                 env['check'](dest,spec)
                 config={'plugins':{'enabled':[name],'disabled':[],'auto_update_check_hours':0}}
                 (work/'config.yaml').write_text(json.dumps(config))
-                runtime=dict(PATH='/usr/bin:/bin',HOME=folder,HERMES_HOME=folder,TMPDIR=folder,LANG='C.UTF-8',NO_COLOR='1',
+                runtime=dict(PATH='/usr/local/bin:/usr/bin:/bin',GIT_OPTIONAL_LOCKS='0',GIT_CONFIG_NOSYSTEM='1',GIT_CONFIG_GLOBAL='/dev/null',GIT_TERMINAL_PROMPT='0',HOME=folder,HERMES_HOME=folder,TMPDIR=folder,LANG='C.UTF-8',NO_COLOR='1',
                     HERMES_BUNDLED_PLUGINS=str(work/'bundled'),HERMES_ENABLE_PROJECT_PLUGINS='0',CODE_INTEL_AUTO_INSTALL='0')
                 p=subprocess.run([sys.executable,'-I','-B','-u',__file__,name,*libs],cwd=work,env=runtime,
                     stdin=subprocess.DEVNULL,stderr=subprocess.STDOUT,stdout=subprocess.PIPE,timeout=60)
