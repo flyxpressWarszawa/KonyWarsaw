@@ -1,0 +1,21 @@
+name: OLX bridge attachment tests
+on:
+  push:
+    paths:
+      - wordpress/mu-plugins/msw-olx-bridge.php
+      - tests/test_olx_bridge_attachments.php
+      - .github/workflows/olx-bridge-attachments.yml
+  pull_request:
+    paths:
+      - wordpress/mu-plugins/msw-olx-bridge.php
+      - tests/test_olx_bridge_attachments.php
+      - .github/workflows/olx-bridge-attachments.yml
+jobs:
+  php:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: PHP lint
+        run: php -l wordpress/mu-plugins/msw-olx-bridge.php && php -l tests/test_olx_bridge_attachments.php
+      - name: Isolated bridge tests
+        run: php tests/test_olx_bridge_attachments.php
