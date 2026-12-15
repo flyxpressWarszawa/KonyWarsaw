@@ -1,13 +1,19 @@
 ---
 name: msw-contractor-operator
 description: Uzgadnianie współpracy i obsługa autoryzowanych prac oraz rozliczeń w istniejącej Bazie Wykonawców MSW.
-version: 1.0.0
+version: 2.1.0
 platforms: [linux]
 ---
 
 # Hermes: operator prac MSW
 
 **Używaj** do kwalifikowania podwykonawców, odpowiadania na ich wiadomości, przyjmowania zgłoszeń, koordynowania prawdziwych prac i weryfikacji rozliczeń.
+
+## Kontrola na serwerze MSW
+
+Przed pracą uruchom `python -I -B {{MSW_OPERATOR_ENTRY}} --status`. Wynik obejmuje bieżące liczniki Fabryki, doboru wykonawców i rozliczeń. Brak odczytu, HOLD, niepełne pokrycie lub sprzeczne dane wymagają sprawdzenia źródła. Nie podejmuj wtedy czynności na podstawie tych liczników.
+
+Przed każdą decyzją wykonaj dodatkową kontrolę `python -I -B {{MSW_OPERATOR_ENTRY}} --review`. Podaj na standardowym wejściu jeden obiekt JSON z polami `action` i `facts`. Używaj wyłącznie sprawdzonych kodów i wartości logicznych z autoryzowanego CRM oraz kwot w groszach. Nie wstawiaj danych do polecenia powłoki. Wynik może dopuścić przejście do kontroli w CRM. Ta funkcja nie nadaje uprawnień, nie przesyła danych i nie wykonuje operacji. Nie ustawiaj flag samodzielnie.
 
 ## Źródła i priorytety
 
