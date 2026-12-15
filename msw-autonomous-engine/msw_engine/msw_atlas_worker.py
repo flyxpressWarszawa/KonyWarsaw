@@ -28,8 +28,9 @@ def pin():
 def inspect_result(name,out,edges,count):
     require(isinstance(out,str) and len(out)<500000,'output')
     if name=='agentiker-code-intel':
-        m=re.search(r'"total_files"\s*:\s*(\d+)',out)
-        require(m and int(m[1])==count,'metrics')
+        try:data=json.loads(out)
+        except (json.JSONDecodeError,TypeError):raise ValueError('metrics')
+        require(isinstance(data,dict) and type(data.get('total_files')) is int and data['total_files']==count,'metrics')
         return dict(files=count)
     require(edges and 'flowchart LR' in out and all(a+' --> '+b in out for a,b in edges),'graph')
     return dict(edges=len(edges))
