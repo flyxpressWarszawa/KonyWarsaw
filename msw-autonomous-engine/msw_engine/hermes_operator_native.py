@@ -129,11 +129,21 @@ def live():
         return read_summary(Client())
 
 
-CATALOG = """from tools.skills_tool import _skill_catalog
+CATALOG = """from tools.skills_tool import _skill_catalog, skill_view
 import sys,json
-rows=_skill_catalog(skip_disabled=sys.argv[2]=='enabled',include_hidden=True)
-print('MSW_OP_ROWS '+json.dumps([[r['name'],r['load_name'],str(r['path'])] for r in rows
-                                  if r['name'].lower()==sys.argv[1]]))
+from pathlib import Path
+# In Hermes 0.23 skip_disabled=True bypasses the disabled-name filter.
+name, mode = sys.argv[1:]
+inventory = mode == 'all'
+rows = _skill_catalog(skip_disabled=inventory, include_hidden=inventory)
+found = [[r['name'],r['load_name'],str(r['path'])] for r in rows if r['name'].lower()==name]
+if not inventory and len(found) == 1:
+    view = json.loads(skill_view(name, preprocess=False))
+    text = Path(found[0][2]).read_text(encoding="utf-8")
+    if (view.get('success') is not True or view.get('name') != name
+            or view.get('content') != text):
+        raise SystemExit(4)
+print('MSW_OP_ROWS '+json.dumps(found))
 """
 
 
@@ -180,6 +190,53 @@ def publish(home, raw):
     return created
 
 
+def verify_cli():
+    """Exercise the exact command documented in the native procedure, without writes."""
+    from msw_engine.hermes_business_policy import POLICY_REVISION
+    base = dict(source_event_id="synthetic-event", crm_revision="synthetic-rev",
+                snapshot_fresh=True, case_id="synthetic-case")
+    assignment = dict(base, price_grosze=150000, parts_grosze=30000,
+                      **{k: True for k in ("lead_verified", "contractor_qualified",
+                         "service_verified", "locality_verified", "quote_version_verified",
+                         "customer_quote_accepted", "contractor_quote_accepted",
+                         "terms_match_exactly", "payment_method_agreed",
+                         "no_open_job_for_contractor", "no_outstanding_balance",
+                         "crm_assignment_gate_allowed")})
+    settlement = dict(base, price_grosze=150000, parts_grosze=30000,
+                      job_code="synthetic-job", job_verified=True, no_dispute=True,
+                      customer_acceptance_confirmed=True, financial_terms_signed=True,
+                      crm_settlement_gate_allowed=True, payment_route="through_msw",
+                      payment_confirmed_by_provider=True, provider_status="BOOKED",
+                      currency="PLN", terms_mode="percentage", worker_share_pct=70)
+    ready = "READY_FOR_EXISTING_CRM_GATE"
+    cases = (
+        ("job_assignment", assignment, ready),
+        ("job_assignment", dict(assignment, customer_quote_accepted=False), "NEEDS_PROOF_OR_APPROVAL"),
+        ("first_email", dict(base, individual_consent_verified=False), "NEEDS_PROOF_OR_APPROVAL"),
+        ("reply_email", dict(base, stopped=True), "STOP"),
+        ("reply_email", dict(base, uncertain_delivery=True), "RECONCILE_DONT_RESEND"),
+        ("settlement_calculation", dict(settlement, provider_status="PENDING"), "PAYMENT_NOT_BOOKED"),
+        ("settlement_calculation", dict(settlement, currency="EUR"), "CONFLICTING_EVIDENCE"),
+        ("settlement_calculation", settlement, ready),
+        ("payout", dict(base, owner_approved=True), "PAYMENT_TRANSFER_REQUIRES_SEPARATE_AUTHORIZATION"),
+    )
+    for index, (action, facts, expected) in enumerate(cases):
+        p = subprocess.run([sys.executable, "-I", "-B", str(ENTRY), "--review"],
+                           input=json.dumps({"action": action, "facts": facts}).encode(),
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4)
+        prefix = b"MSW_OPERATOR result "
+        require(p.returncode == 0 and p.stdout.startswith(prefix), "review_command")
+        out = json.loads(p.stdout[len(prefix):])
+        require(out.get("code") == expected and out.get("external_action_performed") is False
+                and out.get("policy_revision") == POLICY_REVISION
+                and out.get("permitted") is (expected == ready), "review_case_" + str(index))
+        if action == "settlement_calculation" and out["permitted"]:
+            result = out["calculations"]
+            require((result["worker_profit_grosze"], result["msw_profit_grosze"],
+                     result["transfer_executed"]) == (84000, 36000, "NO"), "split")
+    return {"passed": len(cases), "revision": POLICY_REVISION, "external_actions": False}
+
+
 def install():
     from msw_engine.hermes_policy_probe import run
     receipt = run()
@@ -187,6 +244,7 @@ def install():
             and receipt.get("skill_file_present") is True, "policy_probe")
     print("MSW_OPERATOR hermes_policy_probe_readback", json.dumps(receipt), flush=True)
     require(re.fullmatch(r"/[A-Za-z0-9_./-]+", str(ENTRY)), "entry")
+    print("MSW_OPERATOR review_readback", json.dumps(verify_cli()), flush=True)
     source = SKILL.read_bytes()
     require(hashlib.sha256(source).hexdigest() == "eca755821b2810a60915bf4a6199f01bd8c6f2d1dd6d4918633c68ad8e9cdc1b", "skill_sha256")
     raw = source.replace(b"{{MSW_OPERATOR_ENTRY}}", str(ENTRY).encode())
@@ -200,8 +258,14 @@ def install():
     require(before == read(HOME / "config.yaml"), "config_changed")
     created = publish(HOME, raw)
     require(before == read(HOME / "config.yaml"), "config_changed")
-    print("MSW_OPERATOR native_readback", json.dumps({"created": created, "visible": True,
+    print("MSW_OPERATOR native_readback", json.dumps({"created": created, "visible": True, "skill_view": True,
           "config_unchanged": True, "sha256": hashlib.sha256(raw).hexdigest()}), flush=True)
+
+
+def unique_fields(pairs):
+    result = dict(pairs)
+    require(len(pairs) == len(result), "duplicate_field")
+    return result
 
 
 def evaluate(stream):
@@ -209,8 +273,9 @@ def evaluate(stream):
     from msw_engine.hermes_business_policy import ALLOWED_ACTIONS
     raw = stream.read(16385)
     require(len(raw) <= 16384, "payload_limit")
-    data = json.loads(raw)
-    require(isinstance(data, dict) and data.get("action") in ALLOWED_ACTIONS, "action")
+    data = json.loads(raw, object_pairs_hook=unique_fields)
+    require(isinstance(data, dict) and isinstance(data.get("action"), str)
+            and data["action"] in ALLOWED_ACTIONS, "action")
     return hermes_business_guard(data, Path("."))
 
 

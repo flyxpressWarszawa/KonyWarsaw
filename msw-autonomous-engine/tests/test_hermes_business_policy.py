@@ -198,5 +198,36 @@ class PolicyRuntimeSmokeTests(unittest.TestCase):
             self.assertFalse(result["payments_performed"])
 
 
+class ContradictionTests(unittest.TestCase):
+    def test_financial_conflicts_block_payment_and_calculation(self):
+        for kind in ("reconcile_payment", "settlement_calculation"):
+            for key, value in (("no_dispute", False), ("provider_status", "PENDING"),
+                               ("currency", "EUR"), ("transaction_final", False),
+                               ("payment_reference_matches", False), ("transaction_unique", False),
+                               ("payment_confirmed_by_provider", False)):
+                with self.subTest(kind=kind, key=key):
+                    out = review(kind, dict(proof(kind), **{key: value})).as_dict()
+                    self.assertFalse(out["permitted"])
+                    self.assertFalse(out["external_action_performed"])
+                    self.assertEqual(out["calculations"], {})
+
+    def test_no_contact_values_or_unknown_action_echo(self):
+        from pathlib import Path
+        from msw_engine.tasks import hermes_business_guard, TaskError
+        for payload in [
+            {"action": "synthetic@example.invalid", "facts": {}},
+            {"action": "job_offer", "facts": dict(proof("job_offer"), case_id="123 456 789")},
+            {"action": "job_offer", "facts": dict(proof("job_offer"), contact_id="123456789")},
+            {"action": "job_offer", "facts": dict(proof("job_offer"), contact_id="123-456-789")},
+            {"action": "job_offer", "facts": dict(proof("job_offer"), email="synthetic@example.invalid")},
+        ]:
+            with self.assertRaises(TaskError):
+                hermes_business_guard(payload, Path("."))
+        self.assertEqual(review("synthetic@example.invalid", {}).action, "unknown")
+
+    def test_invite_count_must_not_be_boolean(self):
+        self.assertFalse(review("first_email", dict(proof("first_email"), invites_this_hour=False)).permitted)
+
+
 if __name__ == '__main__':
     unittest.main()
