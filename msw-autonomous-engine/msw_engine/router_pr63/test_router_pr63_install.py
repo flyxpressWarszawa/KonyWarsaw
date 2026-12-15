@@ -34,6 +34,29 @@ class Tests(unittest.TestCase):
         class Fake:
             def call(self,op):return {'agentId':'hermes-render-central','paused':True}
         with self.assertRaisesRegex(ValueError,'REGISTRY_IDENTITY'):m.identity(Fake())
+    def test_existing_release_restart_honors_registry_pause(self):
+        class Fake:
+            def call(self,op):return {'agentId':'hermes-render-central','paused':True}
+        with tempfile.TemporaryDirectory() as t:
+            base=pathlib.Path(t)
+            home=base/'home'
+            root=home/'skills'
+            state=base/'state'
+            py=base/'env'/'bin'/'python'
+            for path in (home,root,state,py.parent,root/'msw-skills-router-offline-pl',root/m.NAME):
+                path.mkdir(parents=True,exist_ok=True)
+            (home/'config.yaml').write_bytes(b'synthetic-config')
+            (root/'msw-skills-router-offline-pl'/'catalog.tsv').write_bytes(b'synthetic-v3')
+            (home/'config.yaml').chmod(0o600)
+            (root/'msw-skills-router-offline-pl'/'catalog.tsv').chmod(0o600)
+            with patch.dict(os.environ,{'RENDER_SERVICE_ID':m.SERVICE}), \
+                 patch.multiple(m,BASE=base,HOME=home,ROOT=root,STATE=state,PY=py), \
+                 patch.object(m,'node_binary',return_value=base/'node'), \
+                 patch.object(m,'source_files',return_value={}), \
+                 patch.object(m,'sha',return_value=m.TSV_PIN), \
+                 patch.object(m,'registry_client',return_value=Fake()):
+                with self.assertRaisesRegex(ValueError,'REGISTRY_IDENTITY'):
+                    m.run()
     def test_private_modes_and_no_overwrite(self):
         with tempfile.TemporaryDirectory() as t:
             p=pathlib.Path(t)/'fixture';m.exclusive_write(p,b'fake');self.assertEqual(m.safe_read(p,private=True),b'fake')
@@ -46,3 +69,4 @@ class Tests(unittest.TestCase):
             p=pathlib.Path(t)/'fixture';p.write_bytes(b'fake');q=p.with_name('link');q.symlink_to(p)
             with self.assertRaisesRegex(ValueError,'PATH'):m.safe_read(q)
 if __name__=='__main__':unittest.main(verbosity=2)
+
