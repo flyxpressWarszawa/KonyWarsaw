@@ -383,7 +383,7 @@ if __name__ == "__main__":
             if entry.is_file() and entry.resolve() == entry:
                 result = subprocess.run(
                     [str(PY), "-I", "-B", "-u", str(entry)],
-                    stdin=subprocess.DEVNULL, timeout=100, check=False,
+                    stdin=subprocess.DEVNULL, timeout=240, check=False,
                 )
                 print("MSW_PR63_ENTRY_BOOT " + json.dumps({"returncode": result.returncode}), flush=True)
                 if result.returncode == 0 and os.getenv("MSW_HERMES_POLICY_ENABLED") == "1":
