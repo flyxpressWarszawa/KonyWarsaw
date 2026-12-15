@@ -1,4 +1,5 @@
 import central
+from phone_relay import PhoneRelay
 import asyncio, os, secrets, hashlib, hmac, time, json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -6,6 +7,7 @@ from urllib.parse import urlparse
 from aiohttp import web, ClientSession, ClientTimeout, WSMsgType
 
 SECRET=os.environ.get('DESKTOP_SECRET','')
+relay=PhoneRelay(SECRET)
 COOKIE=hmac.new(SECRET.encode(),b'hermes-desktop-session',hashlib.sha256).hexdigest()
 PROCS=[]
 PROFILE=TemporaryDirectory(prefix='msw-chromium-')
@@ -23,6 +25,9 @@ def same_origin(request):
 
 @web.middleware
 async def gate(request,handler):
+    # The iOS device can read a single bit, never invoke desktop controls.
+    if request.path == '/iphone/v1/check': return await relay.poll(request)
+    if request.path == '/iphone/v1/control': return await relay.control(request)
     if request.path in central.ROUTES: return await central.transfer(request)
     if not same_origin(request): raise web.HTTPForbidden()
     if request.path not in ('/health','/session','/launch','/') and not authorized(request): raise web.HTTPUnauthorized()
@@ -367,8 +372,11 @@ async def cleanup(app):
 app=web.Application(middlewares=[gate],client_max_size=40000)
 for path in central.ROUTES: app.router.add_post(path,central.transfer)
 app.router.add_post('/voice/v1/turn',voice_turn)
+app.router.add_post('/iphone/v1/check',relay.poll)
+app.router.add_post('/iphone/v1/control',relay.control)
 app.router.add_get('/health',health);app.router.add_get('/',home);app.router.add_post('/session',session)
 app.router.add_get('/launch',launch);app.router.add_post('/api',api);app.router.add_get('/websockify',socket)
 app.router.add_static('/', '/usr/share/novnc/',show_index=False)
 app.on_startup.append(startup);app.on_cleanup.append(cleanup)
 if __name__=='__main__':web.run_app(app,host='0.0.0.0',port=PORT,access_log=None)
+
