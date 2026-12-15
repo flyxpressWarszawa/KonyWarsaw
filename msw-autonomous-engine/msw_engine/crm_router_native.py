@@ -28,10 +28,33 @@ STATE = HOME / "msw-crm-router-pr63"
 RELEASE = "36b03cf1fa0602d44519464ca7f32503f78edf0b6386195ccf2bab01dd4a0527"
 SCOPE = "msw:hermes:operations:v1:crm"
 PERIOD = 900
+INTAKE_REVISION = "msw.crm.intake.pl.v1"
 STEPS = {"hold", "waiting", "identity", "location", "category", "verifySent", "verifyAnswer", "search", "review"}
 HOLDS = {"hold", "waiting", "identity", "verifySent", "verifyAnswer"}
 CODES = {"hold", "unknown", "fitness_equipment", "automotive_seat", "automotive", "seat_unspecified", "furniture_seat", "door_installation", "roofing", "spa", "plumbing", "welding", "locksmith", "electrical", "multiple_or_ambiguous"}
 ACTIONS = {"location": "verify_location", "category": "verify_specialty", "search": "review_contractor_search", "review": "review_candidate_availability"}
+# Static routing metadata only. A coarse CRM industry code is not proof of
+# a qualification, a fault, a service scope or a customer agreement.
+# One proposed question, never sent here. Existing CRM dispatch protocol
+# requires current thread and version validation before any actual contact.
+PROFILES = {
+    "fitness_equipment": ("maszyny", "Jakiego urządzenia fitness dotyczy zgłoszenie i czego wymaga serwis?", "serwis urządzeń fitness"),
+    "automotive_seat": ("motoryzacja", "Jakiego fotela samochodowego dotyczy zgłoszenie i czego wymaga serwis?", "naprawa foteli samochodowych"),
+    "automotive": ("motoryzacja", "Jakiego pojazdu dotyczy zgłoszenie i jaka usługa jest potrzebna?", "serwis samochodowy"),
+    "seat_unspecified": ("ogolne", "Czy chodzi o fotel samochodowy, meblowy, urządzenie fitness czy inny rodzaj siedziska?", None),
+    "furniture_seat": ("meble", "Jakiego mebla dotyczy zgłoszenie i czego wymaga naprawa?", "serwis mebli i foteli"),
+    "door_installation": ("drzwi", "Jakiego rodzaju drzwi dotyczy zgłoszenie i jaki jest zakres prac?", "montaż i serwis drzwi"),
+    "roofing": ("dach", "Czy zgłoszenie dotyczy dachu, rynien czy innego elementu i jaki jest zakres prac?", "serwis dachów i rynien"),
+    "spa": ("spa", "Czy chodzi o jacuzzi, saunę czy inne urządzenie SPA i jaki jest zakres prac?", "serwis SPA"),
+    "plumbing": ("hydraulika", "Jakiej instalacji lub urządzenia dotyczy zgłoszenie i jaka usługa jest potrzebna?", "serwis hydrauliczny"),
+    "welding": ("spawanie", "Jaki element, materiał i zakres spawania obejmuje zgłoszenie?", "mobilny spawacz"),
+    "locksmith": ("ogolne", "Jakiego rodzaju zamka lub zabezpieczenia dotyczy zgłoszenie i jaki jest zakres prac?", "serwis ślusarski"),
+    "electrical": ("elektryka", "Jakiego urządzenia lub instalacji dotyczy zgłoszenie i jaki jest zakres prac?", "serwis elektryczny"),
+    "unknown": ("ogolne", "Jakiej usługi i jakiego urządzenia lub elementu dotyczy zgłoszenie?", None),
+    "multiple_or_ambiguous": ("ogolne", "Jakiej jednej usługi dotyczy sprawa w pierwszej kolejności?", None),
+}
+LOCATION_QUESTION = "W jakiej miejscowości (w Warszawie również w jakiej dzielnicy) ma być wykonana usługa?"
+
 QUERY = "Sklasyfikuj zgłoszenie i nadaj priorytet."
 ID = re.compile(r"lead:[a-f0-9]{64}\Z")
 ENTRY = Path(__file__).resolve()
@@ -79,6 +102,38 @@ def workflow_candidate(router):
     return "ticket-triage"
 
 
+def intake(step, code, candidate):
+    """Emit a local advisory only, with no contact, query or claim authority."""
+    out = {"revision": INTAKE_REVISION, "profile": None, "profileVerified": False,
+           "nextQuestion": None, "followupQuestion": None, "searchHint": None,
+           "searchReady": False, "verifyCurrentThread": True, "contactAllowed": False,
+           "reason": "crm_hold" if step in HOLDS else "router_no_match"}
+    if step in HOLDS or not candidate:
+        return out
+    profile, question, hint = PROFILES[code]
+    out["profile"] = profile
+    if step == "location":
+        out.update(nextQuestion=LOCATION_QUESTION, followupQuestion=question,
+                   reason="missing_location")
+    elif step == "category":
+        # The CRM dispatch contract uses this prefix for a missing category.
+        out.update(nextQuestion="Jakiej usługi dotyczy zgłoszenie (proszę krótko wskazać przedmiot i zakres prac)?",
+                   followupQuestion=question,
+                   reason="missing_scope")
+    elif step in {"search", "review"} and hint is None:
+        # Never suggest a trade based on "fotel" or an ambiguous description.
+        out.update(reason="ambiguous_trade")
+    elif step == "search":
+        # A hint is not a query, nor approval to search/contact. CRM must
+        # independently validate location, scope and qualification.
+        out.update(searchHint=hint, reason="verify_scope_and_location")
+    elif step == "review":
+        out.update(reason="verify_specialty_and_availability")
+    for key in ("nextQuestion", "followupQuestion"):
+        require(out[key] is None or (len(out[key]) <= 180 and out[key].endswith("?")))
+    return out
+
+
 def plan(matching, router, now):
     require(matching.get("ok") is True and matching.get("scope") == SCOPE and matching.get("sent") is False)
     coverage = matching["coverage"]
@@ -103,13 +158,15 @@ def plan(matching, router, now):
     plans = []
     for x in rows:
         locked = x["step"] in HOLDS
+        preparation = intake(x["step"], x["code"], candidate)
+        ambiguous = preparation["reason"] == "ambiguous_trade"
         # A location/industry code is not enough evidence for a specialist
         # procedure. Even a workflow match never grants assignment or dispatch.
         plans.append({"leadId": x["leadId"], "step": x["step"], "code": x["code"],
-                      "state": "HOLD" if locked or not candidate else "ADVISORY_ONLY",
-                      "nextStep": "preserve_crm_hold" if locked else ACTIONS[x["step"]] if candidate else "review_router_no_match",
+                      "state": "HOLD" if locked or ambiguous or not candidate else "ADVISORY_ONLY",
+                      "nextStep": "preserve_crm_hold" if locked else "verify_specialty" if ambiguous else ACTIONS[x["step"]] if candidate else "review_router_no_match",
                       "workflowId": None if locked else candidate,
-                      "specialistStatus": "NO_MATCH", "assignmentAllowed": False})
+                      "specialistStatus": "NO_MATCH", "assignmentAllowed": False, "intake": preparation})
     return {"schema": "msw.crm.router.pr63.v1", "state": "ready", "at": int(now), "expiresAt": int(now) + PERIOD,
             "catalogVersion": RELEASE, "plans": plans, "advisoryOnly": True, "actionsExecuted": False,
             "externalModelCalls": 0, "costUsd": 0}
@@ -136,6 +193,11 @@ def summary(value):
             "held": sum(x["state"] == "HOLD" for x in plans),
             "specialistNoMatch": sum(x["specialistStatus"] == "NO_MATCH" for x in plans),
             "steps": dict(Counter(x["step"] for x in plans)),
+            "intakeRevision": INTAKE_REVISION,
+            "clarificationDrafts": sum(bool(x["intake"]["nextQuestion"]) for x in plans),
+            "ambiguousSeat": sum(x["code"] == "seat_unspecified" for x in plans),
+            "searchHints": sum(bool(x["intake"]["searchHint"]) for x in plans),
+            "contactAllowed": False,
             "workflowIds": sorted({x["workflowId"] for x in plans if x["workflowId"]}),
             "advisoryOnly": True, "actionsExecuted": False, "externalModelCalls": 0, "costUsd": 0}
 

@@ -70,6 +70,79 @@ class Regression(unittest.TestCase):
         self.assertNotIn("lead:", str(s))
         self.assertFalse(s["actionsExecuted"])
 
+    def test_intake_location_first(self):
+        r = m.plan(matching(), router, NOW)
+        for p in r["plans"]:
+            i = p["intake"]
+            self.assertFalse(i["contactAllowed"])
+            self.assertFalse(i["searchReady"])
+            self.assertFalse(i["profileVerified"])
+            if p["step"] == "location":
+                self.assertTrue(i["nextQuestion"].startswith("W jakiej miejscowości"))
+                self.assertEqual(i["nextQuestion"].count("?"), 1)
+                self.assertTrue(i["verifyCurrentThread"])
+                self.assertIsNone(i["searchHint"])
+        self.assertEqual(m.summary(r)["clarificationDrafts"], 8)
+        self.assertEqual(m.summary(r)["ambiguousSeat"], 3)
+    def test_all_codes_and_stages(self):
+        self.assertEqual(set(m.PROFILES), m.CODES - {"hold"})
+        for code in m.PROFILES:
+            for step in ("location", "category", "search", "review"):
+                with self.subTest(code=code, step=step):
+                    i = m.intake(step, code, "ticket-triage")
+                    self.assertFalse(i["contactAllowed"])
+                    self.assertFalse(i["searchReady"])
+                    self.assertFalse(i["profileVerified"])
+                    if i["nextQuestion"]:
+                        self.assertLessEqual(len(i["nextQuestion"]), 180)
+                        self.assertEqual(i["nextQuestion"].count("?"), 1)
+                        self.assertTrue(i["nextQuestion"].endswith("?"))
+                    if step == "category":
+                        self.assertTrue(i["nextQuestion"].startswith("Jakiej usługi"))
+                    if step != "search":
+                        self.assertIsNone(i["searchHint"])
+    def test_ambiguous_search_and_review_hold(self):
+        for code in ("seat_unspecified", "unknown", "multiple_or_ambiguous"):
+            for step in ("search", "review"):
+                f = matching()
+                f["routing"]["rows"][2].update(step=step, code=code)
+                p = m.plan(f, router, NOW)["plans"][2]
+                self.assertEqual(p["state"], "HOLD")
+                self.assertEqual(p["specialistStatus"], "NO_MATCH")
+                self.assertIsNone(p["intake"]["searchHint"])
+                self.assertFalse(p["assignmentAllowed"])
+    def test_seat_question_does_not_choose_trade(self):
+        i = m.intake("location", "seat_unspecified", "ticket-triage")
+        self.assertEqual(i["profile"], "ogolne")
+        for a in ("samochodowy", "meblowy", "fitness"):
+            self.assertIn(a, i["followupQuestion"])
+        self.assertFalse(i["profileVerified"])
+        self.assertIsNone(i["searchHint"])
+    def test_all_hold_steps_no_draft(self):
+        for step in m.HOLDS:
+            i = m.intake(step, "hold", "ticket-triage")
+            self.assertIsNone(i["profile"])
+            self.assertIsNone(i["nextQuestion"])
+            self.assertIsNone(i["followupQuestion"])
+            self.assertIsNone(i["searchHint"])
+    def test_no_match_no_question_or_hint(self):
+        for step in ("location", "category", "search", "review"):
+            i = m.intake(step, "plumbing", None)
+            self.assertEqual(i["reason"], "router_no_match")
+            self.assertIsNone(i["nextQuestion"])
+            self.assertIsNone(i["searchHint"])
+    def test_search_hint_is_not_authorization(self):
+        i = m.intake("search", "plumbing", "ticket-triage")
+        self.assertEqual(i["searchHint"], "serwis hydrauliczny")
+        self.assertFalse(i["searchReady"])
+        self.assertFalse(i["contactAllowed"])
+    def test_log_contains_only_counters(self):
+        r = m.plan(matching(), router, NOW)
+        s = str(m.summary(r))
+        self.assertNotIn("W jakiej", s)
+        self.assertNotIn("lead:", s)
+        self.assertNotIn("fotel samochodowy", s)
+
     def test_partial_coverage(self): self.assert_rejected(lambda x: x["coverage"].update(scanned=10))
     def test_missing_routing(self): self.assert_rejected(lambda x: x["routing"].update(missing=1))
     def test_foreign_id(self): self.assert_rejected(lambda x: x["routing"]["rows"][0].update(leadId="lead:"+"f"*64))
