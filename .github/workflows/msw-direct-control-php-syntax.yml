@@ -1,0 +1,20 @@
+name: MSW Direct Control PHP syntax
+on:
+  pull_request:
+    paths:
+      - 'wordpress/msw-ai-direct-control-3.3.5/**'
+      - '.github/workflows/msw-direct-control-php-syntax.yml'
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check PHP CLI availability
+        run: php -v
+      - name: Lint updated health component
+        run: php -l wordpress/msw-ai-direct-control-3.3.5/includes/class-mswdc-health.php
+      - name: Lint standalone regression script
+        run: php -l wordpress/msw-ai-direct-control-3.3.5/tests/external-cron-evidence-test.php
