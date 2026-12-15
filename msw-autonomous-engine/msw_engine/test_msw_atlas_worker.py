@@ -43,6 +43,15 @@ class AtlasWorkerResultTests(unittest.TestCase):
                 1,
             )
 
+    def test_graph_rejects_unexpected_extra_edge(self):
+        with self.assertRaisesRegex(ValueError,"graph"):
+            worker.inspect_result(
+                "agentiker-scout",
+                "flowchart LR\nalpha --> beta\nprivate --> sink",
+                [("alpha","beta")],
+                1,
+            )
+
 
 if __name__=="__main__":
     unittest.main(verbosity=2)
