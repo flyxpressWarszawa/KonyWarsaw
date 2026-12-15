@@ -55,7 +55,7 @@ const p = {
   estimate: rx('kosztorys\\w*|wycen\\w*|estimate\\w*|quot(?:e|es|ation\\w*)|kalkulac\\w* koszt\\w*|koszt\\w* (?:wymian\\w*|napraw\\w*|robocizn\\w*)'),
   offer: rx('ofert\\w*|proposal\\w*'),
   scope: rx('zakres\\w*|scope\\w*'),
-  review: rx('sprawdz\\w*|weryfik\\w*|zweryfik\\w*|kontrol\\w*|ocen\\w*|przejrzyj|review\\w*|check\\w*|verif\\w*|audyt\\w*|audit\\w*|validat\\w*'),
+  review: rx('sprawdz\\w*|weryfik\\w*|zweryfik\\w*|kontrol\\w*|skontrol\\w*|ocen\\w*|przejrzyj|review\\w*|check\\w*|verif\\w*|audyt\\w*|audit\\w*|validat\\w*'),
   prior: rx('otrzym\\w*|przys[l]?al\\w*|przeslal\\w*|gotow\\w*|istniej\\w*|received|submitted|existing'),
   create: rx('przygot\\w*|oprac\\w*|tworz\\w*|stworz\\w*|wylicz\\w*|oblicz\\w*|zredaguj|napisz|draft\\w*|generat\\w*|creat\\w*|prepare|build\\w*'),
   repair: rx('napraw\\w*|usterk\\w*|awari\\w*|awaryjn\\w*|uszkodz\\w*|repair\\w*|diagnos\\w*|diagnoz\\w*|zdiagnoz\\w*|bled\\w*|blad|error\\w*|nie dziala|nie przechodz\\w*|nie wysyla\\w*|nie zapis\\w*|nie grzeje|403|500'),

@@ -110,3 +110,8 @@ test('long Polish requests are accepted, diacritics optional, no query echo',()=
 test('explicit name lookup retains pinned provenance without executing',()=>{
  for(const item of fixtures){const r=routeSkill('skill: '+item.name,fixtures);assert.equal(r.matches[0]?.id,item.name);assert.equal(r.matches[0]?.pinned,true);assert.equal(r.matches[0]?.actionsExecuted,false);assert.equal(adaptCatalogRecord(item).repo,item.repo)}
 });
+test('imperatives skontroluj, sprawdz and ocen do not turn review into quote drafting',()=>{
+ for(const q of ['Skontroluj kosztorys klienta','Sprawdź kosztorys','Oceń kosztorys klienta','Review customer estimate']){
+  const r=routeSkill(q,fixtures);assert.equal(r.status,'NO_MATCH');assert.equal(r.intent,'estimate-review');assert.equal(r.fallbackHint.kind,'LOCAL_ESTIMATE_REVIEW_GUIDANCE');
+ }
+});
