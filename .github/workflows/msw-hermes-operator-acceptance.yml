@@ -5,6 +5,8 @@ on:
       - msw/hermes-operations-policy-20261214
     paths:
       - 'msw-autonomous-engine/msw_engine/hermes_business_policy.py'
+      - 'msw-autonomous-engine/msw_engine/hermes_operator_native.py'
+      - 'msw-autonomous-engine/tests/test_hermes_operator_native.py'
       - 'msw-autonomous-engine/msw_engine/tasks.py'
       - 'msw-autonomous-engine/msw_engine/hermes_policy_probe.py'
       - 'msw-autonomous-engine/msw_engine/__main__.py'
@@ -14,6 +16,8 @@ on:
   pull_request:
     paths:
       - 'msw-autonomous-engine/msw_engine/hermes_business_policy.py'
+      - 'msw-autonomous-engine/msw_engine/hermes_operator_native.py'
+      - 'msw-autonomous-engine/tests/test_hermes_operator_native.py'
       - 'msw-autonomous-engine/msw_engine/tasks.py'
       - 'msw-autonomous-engine/msw_engine/hermes_policy_probe.py'
       - 'msw-autonomous-engine/msw_engine/__main__.py'
@@ -50,6 +54,7 @@ jobs:
           python3 --version
           python3 -m py_compile msw_engine/hermes_business_policy.py msw_engine/hermes_policy_probe.py msw_engine/tasks.py msw_engine/__main__.py
           python3 -m unittest discover -s tests -p test_hermes_business_policy.py -v
+          python3 -m unittest discover -s tests -p test_hermes_operator_native.py -v
       - name: Verify the handler is opt-in and side-effect-free
         working-directory: msw-autonomous-engine
         env:

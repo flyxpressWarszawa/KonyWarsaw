@@ -443,7 +443,7 @@ def supreme_observe(payload: dict, data_dir: Path) -> dict:
 
 def hermes_business_guard(payload: dict, _data_dir: Path) -> dict:
     """Offline preflight only. No e-mail, CRM mutation, booking or payment."""
-    from .hermes_business_policy import review
+    from .hermes_business_policy import ALLOWED_ACTIONS, review
     if not isinstance(payload, dict) or set(payload) != {'action', 'facts'}:
         raise TaskError("hermes_policy_payload_invalid")
     facts = payload['facts']
@@ -483,11 +483,11 @@ def hermes_business_guard(payload: dict, _data_dir: Path) -> dict:
     }
     for key, value in facts.items():
         if key in identifiers and (not isinstance(value, str) or
-                                   not 1 <= len(value) <= 200 or
-                                   any(sym in value for sym in ('@', chr(10), chr(13)))):
+                                   not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_:.~-]{0,199}', value) or
+                                   re.fullmatch(r'(?:[0-9][.-]?){9,15}', value)):
             raise TaskError("hermes_policy_identifier_invalid")
         elif key in enums and (not isinstance(value, str) or
-                               not 1 <= len(value) <= 40):
+                               not re.fullmatch(r'[A-Za-z_]{1,40}', value)):
             raise TaskError("hermes_policy_enum_invalid")
         elif key in amounts and value is not None and type(value) is not int:
             raise TaskError("hermes_policy_money_invalid")
@@ -495,7 +495,7 @@ def hermes_business_guard(payload: dict, _data_dir: Path) -> dict:
             raise TaskError("hermes_policy_flag_invalid")
         elif key not in identifiers | enums | amounts | flags:
             raise TaskError("hermes_policy_private_field_refused")
-    if not isinstance(payload['action'], str) or len(payload['action']) > 45:
+    if not isinstance(payload['action'], str) or payload['action'] not in ALLOWED_ACTIONS:
         raise TaskError("hermes_policy_action_invalid")
     return review(payload['action'], facts).as_dict()
 

@@ -20,7 +20,7 @@ from typing import Any, Mapping
 
 
 SCHEMA = 'msw.hermes.business-policy.v1'
-POLICY_REVISION = '2026-12-14.1'
+POLICY_REVISION = '2026-12-15.1'
 
 # These are workflow validations; they never override CRM's live policies.
 ALLOWED_ACTIONS = frozenset({
@@ -93,8 +93,8 @@ def review(action: str, facts: Mapping[str, Any]) -> Decision:
     Facts must come from an up-to-date authorized source, not a model's guess.
     Exact matching and idempotency are enforced again inside the real CRM.
     """
-    if not isinstance(facts, Mapping) or action not in ALLOWED_ACTIONS:
-        return Decision(str(action)[:50], False, 'UNKNOWN_ACTION')
+    if not isinstance(facts, Mapping) or not isinstance(action, str) or action not in ALLOWED_ACTIONS:
+        return Decision('unknown', False, 'UNKNOWN_ACTION')
     if _flag(facts, 'stopped') or _flag(facts, 'suppressed'):
         return _deny(action, 'STOP', ['no_stop'], facts)
     if _flag(facts, 'uncertain_delivery') or _flag(facts, 'duplicate_found'):
@@ -154,7 +154,8 @@ def review(action: str, facts: Mapping[str, Any]) -> Decision:
     if action == 'first_email':
         # The CRM's atomic quota is still mandatory.
         last = facts.get('seconds_since_last_invite')
-        if type(last) is not int or last < 3600 or facts.get('invites_this_hour') != 0:
+        count = facts.get('invites_this_hour')
+        if type(last) is not int or last < 3600 or type(count) is not int or count != 0:
             return _deny(action, 'OUTREACH_LIMIT',
                          ['one_per_hour', 'min_3600_seconds'], facts)
         return _ok(action, facts)
@@ -171,17 +172,32 @@ def review(action: str, facts: Mapping[str, Any]) -> Decision:
                 facts['parts_grosze'] <= facts['price_grosze']):
             return _deny(action, 'AMOUNT_NOT_CONFIRMED',
                          ['price_grosze', 'parts_grosze'], facts)
+        # Never let a summary flag override contrary evidence in the same snapshot.
+        checks = ('no_dispute', 'payment_amount_matches', 'payment_currency_matches',
+                  'payment_reference_matches', 'transaction_final', 'transaction_unique',
+                  'crm_payment_gate_allowed')
+        conflicts = [k for k in checks if k in facts and facts[k] is not True]
+        if 'currency' in facts and facts['currency'] != 'PLN':
+            conflicts.append('currency')
+        if conflicts:
+            return _deny(action, 'CONFLICTING_EVIDENCE', conflicts, facts)
     if action == 'reconcile_payment':
+        if facts.get('payment_confirmed_by_provider', True) is not True:
+            return _deny(action, 'PAYMENT_NOT_BOOKED', ['payment_confirmed_by_provider'], facts)
         if facts.get('currency') != 'PLN' or facts.get('provider_status') not in ('COMPLETED', 'BOOKED'):
             return _deny(action, 'PAYMENT_NOT_BOOKED',
                          ['provider_status', 'currency'], facts)
     if action == 'settlement_calculation':
         route = facts.get('payment_route')
         if route == 'through_msw':
+            if 'provider_status' in facts and facts['provider_status'] not in ('COMPLETED', 'BOOKED'):
+                return _deny(action, 'PAYMENT_NOT_BOOKED', ['provider_status'], facts)
             if not _flag(facts, 'payment_confirmed_by_provider'):
                 return _deny(action, 'PAYMENT_NOT_BOOKED',
                              ['payment_confirmed_by_provider'], facts)
         elif route == 'contractor_cash':
+            if facts.get('payment_confirmed_by_provider') is True or 'provider_status' in facts:
+                return _deny(action, 'CONFLICTING_EVIDENCE', ['payment_route'], facts)
             if not (_flag(facts, 'cash_method_signed_by_both')
                     and _flag(facts, 'contractor_cash_receipt_verified')):
                 return _deny(action, 'CASH_RECEIPT_NOT_VERIFIED',

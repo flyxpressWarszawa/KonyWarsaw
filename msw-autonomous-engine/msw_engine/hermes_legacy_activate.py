@@ -3238,7 +3238,7 @@ if __name__ == "__main__" and os.getenv("RENDER_SERVICE_ID") == SERVICE:
         _op_file = Path(__file__).with_name("hermes_operator_native.py")
         if os.getenv("MSW_HERMES_POLICY_ENABLED") != "1":
             print("MSW_OPERATOR HOLD policy_disabled", flush=True)
-        elif _op_file.is_symlink() or inbox_blob(safe_bytes(_op_file, limit=32000)) != "468d774213e4ff281b7fa1548af44693fe7764b6":
+        elif _op_file.is_symlink() or inbox_blob(safe_bytes(_op_file, limit=32000)) != "681b02ab01e13e89939cad745f75961adb716bd4":
             print("MSW_OPERATOR HOLD source_guard", flush=True)
         else:
             _op_env = dict(PATH=str(VENV.parent) + ":/usr/local/bin:/usr/bin:/bin",

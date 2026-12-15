@@ -112,3 +112,48 @@ class NativeTests(unittest.TestCase):
                 with self.assertRaisesRegex(op.Hold, "existing_skill_conflict"):
                     op.publish(home, b"other")
                 self.assertEqual(dest.read_bytes(), b"example")
+
+
+class NativeAcceptance(unittest.TestCase):
+    def test_driver_pin(self):
+        import hashlib
+        code = op.ENTRY.read_bytes()
+        digest = hashlib.sha1(b"blob " + str(len(code)).encode() + b"\0" + code).hexdigest()
+        driver = op.ENTRY.with_name("hermes_legacy_activate.py").read_text()
+        compile(driver, "driver", "exec")
+        self.assertIn(digest, driver)
+
+    def test_real_review_subprocess(self):
+        with patch.dict(op.os.environ, {"RENDER_SERVICE_ID": op.SERVICE,
+                                        "MSW_HERMES_POLICY_ENABLED": "1"}, clear=True):
+            result = op.verify_cli()
+            self.assertEqual(result["passed"], 9)
+            self.assertFalse(result["external_actions"])
+
+    def test_duplicate_fields_rejected(self):
+        raw = b'{"action":"payout","facts":{"stopped":true,"stopped":false}}'
+        with self.assertRaisesRegex(op.Hold, "duplicate_field"):
+            op.evaluate(BytesIO(raw))
+
+    def test_catalog_disabled_hidden_and_changed_body(self):
+        from types import ModuleType
+        import json
+        module = ModuleType("tools.skills_tool")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "SKILL.md"
+            path.write_text("test")
+            def rows(skip_disabled, include_hidden):
+                if skip_disabled or include_hidden:
+                    return [{"name": op.NAME, "load_name": op.NAME, "path": str(path)}]
+                return []
+            module._skill_catalog = rows
+            module.skill_view = lambda *a, **k: json.dumps(dict(success=True, name=op.NAME, content="other"))
+            def run():
+                with patch.dict(op.sys.modules, {"tools.skills_tool": module}), patch.object(
+                        op.sys, "argv", ["catalog", op.NAME, "enabled"]), patch("builtins.print") as output:
+                    exec(op.CATALOG, {})
+                    return output.call_args.args[0]
+            self.assertEqual(run(), "MSW_OP_ROWS []")
+            module._skill_catalog = lambda **kw: rows(True, True)
+            with self.assertRaises(SystemExit):
+                run()
