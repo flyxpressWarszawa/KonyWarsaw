@@ -34,6 +34,15 @@ class AtlasWorkerResultTests(unittest.TestCase):
                 2,
             )
 
+    def test_graph_rejects_edge_name_fragment(self):
+        with self.assertRaisesRegex(ValueError,"graph"):
+            worker.inspect_result(
+                "agentiker-scout",
+                "flowchart LR\nxalpha --> beta",
+                [("alpha","beta")],
+                1,
+            )
+
 
 if __name__=="__main__":
     unittest.main(verbosity=2)
