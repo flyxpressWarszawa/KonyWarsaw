@@ -134,6 +134,60 @@ def intake(step, code, candidate):
     return out
 
 
+
+QUOTE_PREPARATION_REVISION = "msw.crm.quote-preparation.pl.v1"
+LOCAL_VERSION = "msw-pl-2026-12-15-v1"
+# Only fixed synthetic queries. No customer description, lead identifier, address,
+# quotation, or private thread is passed to the router.
+QUOTE_PROBES = {
+    "estimate_intake": ("Przyjmij kosztorys i sprawdź kompletność danych do wyceny", "msw-kosztorys-przyjecie"),
+    "welding_intake": ("Przygotuj wywiad i dane do wyceny spawania", "msw-spawanie-wywiad"),
+    "welding_safety": ("Oceń bezpieczeństwo i zagrożenia spawania", "msw-spawanie-bezpieczenstwo"),
+}
+AMBIGUOUS_CODES = {"hold", "unknown", "seat_unspecified", "multiple_or_ambiguous"}
+
+def quote_route(router, probe):
+    query, expect = QUOTE_PROBES[probe]
+    r = router(query)
+    require(r.get("catalogVersion") == RELEASE and r.get("localVersion") == LOCAL_VERSION
+            and r.get("status") == "CANDIDATES_ONLY" and r.get("needsReview") is True
+            and r.get("actionsExecuted") is False and r.get("externalCalls") == 0 and r.get("costUsd") == 0)
+    rows = r.get("matches")
+    require(isinstance(rows, list) and len(rows) == 1)
+    m = rows[0]
+    require(m.get("id") == expect and m.get("sourceKind") == "MSW_LOCAL"
+            and m.get("sourceVersion") == LOCAL_VERSION and m.get("pinned") is True
+            and m.get("reviewRequired") is True and m.get("actionsExecuted") is False)
+    return expect
+
+def quote_preparation(step, code, candidate, router, cache):
+    # This is a future readiness checklist, NOT proof the customer asked for
+    # a quote, nor an actual estimate/specialist assignment. The CRM projection
+    # supplies only location/industry/step, not the customer's quotation intent.
+    out = {"revision": QUOTE_PREPARATION_REVISION, "state": "NOT_ELIGIBLE",
+           "candidateIds": [], "quoteRequestVerified": False, "locationVerified": False,
+           "scopeVerified": False, "priceApproved": False, "assignmentAllowed": False,
+           "contactAllowed": False, "actionsExecuted": False, "reviewRequired": True,
+           "requiredBeforeUse": ["verify_current_thread", "verify_location", "verify_scope",
+                                 "verify_explicit_quote_request", "review_price_and_safety"]}
+    if step in HOLDS or not candidate or code in AMBIGUOUS_CODES:
+        return out
+    probes = ("welding_intake", "welding_safety") if code == "welding" else ("estimate_intake",)
+    for probe in probes:
+        if probe not in cache:
+            try:
+                cache[probe] = quote_route(router, probe)
+            except Exception:
+                # A failure of optional quote preparation cannot invalidate the
+                # already-proven intake plan; fail closed only for this branch.
+                cache[probe] = None
+    ids = [cache[p] for p in probes]
+    if any(v is None for v in ids):
+        out["state"] = "HOLD_ROUTER"
+        return out
+    out.update(state="CONDITIONAL_ONLY", candidateIds=ids)
+    return out
+
 def plan(matching, router, now):
     require(matching.get("ok") is True and matching.get("scope") == SCOPE and matching.get("sent") is False)
     coverage = matching["coverage"]
@@ -156,10 +210,12 @@ def plan(matching, router, now):
     require(seen == set(active))
     candidate = workflow_candidate(router) if any(x["step"] not in HOLDS for x in rows) else None
     plans = []
+    quote_cache = {}
     for x in rows:
         locked = x["step"] in HOLDS
         preparation = intake(x["step"], x["code"], candidate)
         ambiguous = preparation["reason"] == "ambiguous_trade"
+        preparation["quotePreparation"] = quote_preparation(x["step"], x["code"], candidate, router, quote_cache)
         # A location/industry code is not enough evidence for a specialist
         # procedure. Even a workflow match never grants assignment or dispatch.
         plans.append({"leadId": x["leadId"], "step": x["step"], "code": x["code"],
@@ -197,6 +253,11 @@ def summary(value):
             "clarificationDrafts": sum(bool(x["intake"]["nextQuestion"]) for x in plans),
             "ambiguousSeat": sum(x["code"] == "seat_unspecified" for x in plans),
             "searchHints": sum(bool(x["intake"]["searchHint"]) for x in plans),
+            "quotePreparationRevision": QUOTE_PREPARATION_REVISION,
+            "quotePreparationConditional": sum(x["intake"]["quotePreparation"]["state"] == "CONDITIONAL_ONLY" for x in plans),
+            "quotePreparationHeld": sum(x["intake"]["quotePreparation"]["state"] == "HOLD_ROUTER" for x in plans),
+            "quotePreparationIds": sorted({i for x in plans for i in x["intake"]["quotePreparation"]["candidateIds"]}),
+            "quoteRequestsVerified": 0,
             "contactAllowed": False,
             "workflowIds": sorted({x["workflowId"] for x in plans if x["workflowId"]}),
             "advisoryOnly": True, "actionsExecuted": False, "externalModelCalls": 0, "costUsd": 0}
@@ -245,6 +306,11 @@ def run_live():
     safe_dir(link)
     read(link / "hermes_panel_client.py")
     sys.path.insert(0, str(link))
+    # The prior worker launch can inherit a different HOME; bind only this
+    # read-only subprocess to the authorized production Hermes profile.
+    os.environ["HERMES_HOME"] = str(HOME)
+    from hermes_constants import get_hermes_home
+    require(Path(get_hermes_home()).resolve() == HOME)
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         from hermes_panel_client import Client
         return read_cycle(Client(), lambda q: _route(q, HOME))
