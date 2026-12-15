@@ -70,6 +70,15 @@ class AtlasWorkerResultTests(unittest.TestCase):
                 1,
             )
 
+    def test_graph_rejects_duplicate_edge(self):
+        with self.assertRaisesRegex(ValueError,"graph"):
+            worker.inspect_result(
+                "agentiker-scout",
+                "flowchart LR\nalpha --> beta\nalpha --> beta",
+                [("alpha","beta")],
+                1,
+            )
+
 
 if __name__=="__main__":
     unittest.main(verbosity=2)
