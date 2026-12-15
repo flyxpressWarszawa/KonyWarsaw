@@ -403,3 +403,16 @@ if __name__ == "__main__":
                 print("MSW_PR63_ENTRY_BOOT HOLD missing_source", flush=True)
         except Exception as exc:
             print("MSW_PR63_ENTRY_BOOT HOLD " + type(exc).__name__, flush=True)
+
+    # A separate text-only release. Keep customer channels and existing PR63/CRM routing unchanged.
+    if os.getenv("RENDER_SERVICE_ID") == SERVICE:
+        try:
+            installer = Path(__file__).resolve().with_name("install_local_procedures.py")
+            if installer.is_file() and installer.resolve() == installer:
+                res = subprocess.run([str(PY), "-I", "-B", "-u", str(installer)],
+                                     stdin=subprocess.DEVNULL, timeout=360, check=False)
+                print("MSW_LOCAL_SKILLS_BOOT " + json.dumps({"returncode": res.returncode}), flush=True)
+            else:
+                print("MSW_LOCAL_SKILLS_BOOT HOLD missing_source", flush=True)
+        except Exception as exc:
+            print("MSW_LOCAL_SKILLS_BOOT HOLD " + type(exc).__name__, flush=True)
