@@ -3298,7 +3298,7 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
 if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
     try:
         _worker_file=Path(__file__).with_name("msw_atlas_worker.py")
-        if _offline_run.returncode or inbox_blob(safe_bytes(_worker_file,limit=20000))!="243d6c6a2457461117666b049c18cb7cd4641a33":
+        if _offline_run.returncode or inbox_blob(safe_bytes(_worker_file,limit=20000))!="4ef29fa4536f9497d368769ce73ace1dd35d2782":
             raise ValueError("unverified_worker")
         _inspection=subprocess.run([str(_offline_py),"-I","-B","-u",str(_worker_file)],
             env=dict(PATH="/usr/bin:/bin",LANG="C.UTF-8",PYTHONNOUSERSITE="1",HERMES_ENABLE_PROJECT_PLUGINS="0"),
