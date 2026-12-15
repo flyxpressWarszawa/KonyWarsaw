@@ -203,4 +203,60 @@ class Regression(unittest.TestCase):
         self.assertTrue(m.process_start(os.getpid()))
         self.assertIsNone(m.process_start(2**30))
 
+
+class QuotePreparationRegression(unittest.TestCase):
+    def local_router(self, q):
+        if q == m.QUERY:
+            return router(q)
+        self.calls.append(q)
+        name = next(v[1] for v in m.QUOTE_PROBES.values() if v[0] == q)
+        return {"catalogVersion": m.RELEASE, "localVersion": m.LOCAL_VERSION,
+                "status": "CANDIDATES_ONLY", "needsReview": True, "actionsExecuted": False,
+                "externalCalls": 0, "costUsd": 0,
+                "matches": [{"id": name, "sourceKind": "MSW_LOCAL", "sourceVersion": m.LOCAL_VERSION,
+                             "pinned": True, "reviewRequired": True, "actionsExecuted": False}]}
+    def setUp(self):
+        self.calls = []
+    def test_conditional_only_and_cached(self):
+        value = m.plan(matching(), self.local_router, NOW)
+        s = m.summary(value)
+        self.assertEqual(s["quotePreparationConditional"], 5)
+        self.assertEqual(s["quotePreparationIds"], ["msw-kosztorys-przyjecie"])
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(s["quoteRequestsVerified"], 0)
+        self.assertEqual(s["specialistNoMatch"], 11)
+        for p in value["plans"]:
+            qp = p["intake"]["quotePreparation"]
+            self.assertFalse(qp["quoteRequestVerified"] or qp["priceApproved"] or qp["contactAllowed"] or qp["assignmentAllowed"])
+            self.assertEqual(qp["state"], "NOT_ELIGIBLE" if p["code"] in m.AMBIGUOUS_CODES else "CONDITIONAL_ONLY")
+    def test_welding_intake_and_safety(self):
+        f = matching()
+        f["routing"]["rows"][3].update(code="welding")
+        r = m.plan(f, self.local_router, NOW)
+        p = r["plans"][3]
+        self.assertEqual(p["nextStep"], "verify_location")
+        self.assertEqual(p["intake"]["quotePreparation"]["candidateIds"], ["msw-spawanie-wywiad", "msw-spawanie-bezpieczenstwo"])
+        self.assertEqual(p["specialistStatus"], "NO_MATCH")
+        self.assertEqual(len(self.calls), 3)
+    def test_invalid_local_pin_holds_only_optional_plan(self):
+        def bad(q):
+            x = self.local_router(q)
+            if q != m.QUERY: x["matches"][0]["pinned"] = False
+            return x
+        r = m.plan(matching(), bad, NOW)
+        s = m.summary(r)
+        self.assertEqual(s["quotePreparationHeld"], 5)
+        self.assertEqual(s["advisory"], 8)
+        self.assertEqual(s["quotePreparationConditional"], 0)
+    def test_invalid_local_version_holds(self):
+        def bad(q):
+            x = self.local_router(q)
+            if q != m.QUERY: x["localVersion"] = "wrong"
+            return x
+        self.assertEqual(m.summary(m.plan(matching(), bad, NOW))["quotePreparationHeld"], 5)
+    def test_no_cases_never_probes(self):
+        f = matching(); f["rows"] = []; f["coverage"] = {"total": 0, "scanned": 0}; f["routing"]["rows"] = []
+        self.assertEqual(m.summary(m.plan(f, self.local_router, NOW))["quotePreparationConditional"], 0)
+        self.assertEqual(self.calls, [])
+
 if __name__ == "__main__": unittest.main()
