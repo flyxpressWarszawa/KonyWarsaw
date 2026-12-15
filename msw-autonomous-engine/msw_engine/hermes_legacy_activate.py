@@ -3293,3 +3293,16 @@ if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
         print("MSWATLASOFFLINE EXIT",_offline_run.returncode,flush=True)
     except Exception as _offline_error:
         print("MSWATLASOFFLINE HOLD",type(_offline_error).__name__,flush=True)
+
+# Run the pinned local release inspector only after verified offline provisioning.
+if __name__=="__main__" and os.getenv("RENDER_SERVICE_ID")==SERVICE:
+    try:
+        _worker_file=Path(__file__).with_name("msw_atlas_worker.py")
+        if _offline_run.returncode or inbox_blob(safe_bytes(_worker_file,limit=20000))!="243d6c6a2457461117666b049c18cb7cd4641a33":
+            raise ValueError("unverified_worker")
+        _inspection=subprocess.run([str(_offline_py),"-I","-B","-u",str(_worker_file)],
+            env=dict(PATH="/usr/bin:/bin",LANG="C.UTF-8",PYTHONNOUSERSITE="1",HERMES_ENABLE_PROJECT_PLUGINS="0"),
+            stdin=subprocess.DEVNULL,timeout=140,check=False)
+        print("MSWATLASWORKER EXIT",_inspection.returncode,flush=True)
+    except Exception as _inspection_error:
+        print("MSWATLASWORKER HOLD",type(_inspection_error).__name__,flush=True)
