@@ -32,7 +32,8 @@ def inspect_result(name,out,edges,count):
         except (json.JSONDecodeError,TypeError):raise ValueError('metrics')
         require(isinstance(data,dict) and type(data.get('total_files')) is int and data['total_files']==count,'metrics')
         return dict(files=count)
-    require(edges and 'flowchart LR' in out and all(a+' --> '+b in out for a,b in edges),'graph')
+    lines={line.strip() for line in out.splitlines()}
+    require(edges and 'flowchart LR' in lines and all(a+' --> '+b in lines for a,b in edges),'graph')
     return dict(edges=len(edges))
 def run(name,libs):
     work=Path.cwd()
