@@ -25,6 +25,15 @@ class AtlasWorkerResultTests(unittest.TestCase):
                 3,
             )
 
+    def test_code_intel_rejects_boolean_file_count(self):
+        with self.assertRaisesRegex(ValueError,"metrics"):
+            worker.inspect_result(
+                "agentiker-code-intel",
+                '{"total_files":true}',
+                [],
+                1,
+            )
+
     def test_graph_requires_every_expected_edge(self):
         with self.assertRaisesRegex(ValueError,"graph"):
             worker.inspect_result(
