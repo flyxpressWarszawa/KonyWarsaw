@@ -1,5 +1,5 @@
 """Synthetic tests; no private catalogue or access credentials required."""
-import importlib.util,json, pathlib, sys, tempfile, types, unittest
+import importlib.util,json, os, pathlib, sys, tempfile, types, unittest
 from unittest.mock import patch
 ROOT=pathlib.Path(__file__).parent
 spec=importlib.util.spec_from_file_location('install_entry',ROOT/'install_entry.py');m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
@@ -17,6 +17,16 @@ class Unit(unittest.TestCase):
  def test_config_flow_refused(self):
   with self.assertRaisesRegex(ValueError,'LAYOUT'):m.append_enabled(b'plugins:\n  enabled: [a]\n')
  def test_pins(self):self.assertEqual(set(m.pinned(ROOT.resolve()/'plugin',m.PINS)),set(m.PINS))
+ def test_restart_honors_registry_pause_before_state_change(self):
+  class Paused:
+   def call(self,op):self.assert_op=op;return {'agentId':'hermes-render-central','paused':True}
+  with tempfile.TemporaryDirectory() as t:
+   base=pathlib.Path(t).resolve();home=base/'home';py=base/'env'/'bin'/'python';state=base/'state'
+   for path in (home,home/'plugins',home/'skills',py.parent):path.mkdir(parents=True,exist_ok=True)
+   py.write_bytes(b'')
+   with patch.dict(os.environ,{'RENDER_SERVICE_ID':m.SERVICE}),patch.multiple(m,BASE=base,HOME=home,PY=py,STATE=state),patch.object(m,'registry_client',return_value=Paused()):
+    with self.assertRaisesRegex(ValueError,'REGISTRY_IDENTITY'):m.run()
+   self.assertFalse(state.exists())
  def test_scope_and_channel(self):
   with patch.object(p,'_route',side_effect=AssertionError('unexpected execution')):
    for q,platform,parent in [('Napraw formularz','cli',''),('MSW ROUTER: Napraw formularz','telegram',''),('MSW ROUTER: Napraw formularz','api_server',''),('MSW ROUTER: Napraw formularz','cli','sub'),('MSW ROUTER: Napraw formularz','','')]:self.assertIsNone(p.route_hook(user_message=q,platform=platform,parent_session_id=parent))
@@ -42,3 +52,4 @@ class Unit(unittest.TestCase):
   with patch.dict(sys.modules,{'hermes_constants':fake}),patch.object(p,'_route',side_effect=RuntimeError('sensitive diagnostics')):
    result=p.route_hook(user_message='MSW ROUTER: synthetic task',platform='cli');self.assertEqual(decode(result)['status'],'HOLD');self.assertNotIn('sensitive diagnostics',result['message']);self.assertNotIn('synthetic task',result['message'])
 if __name__=='__main__':unittest.main(verbosity=2)
+
