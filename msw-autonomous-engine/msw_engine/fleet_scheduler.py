@@ -103,6 +103,8 @@ class FleetScheduler:
         self.roster: list[dict] = []
         self.refreshed = self.next_refresh = self.next_central = 0.0
         self.next_control = 0.0
+        self.control_busy_streak = 0
+        self.control_retry_seconds = 60
         self.cursor = 0
         self.observed: dict[str, dict] = {}
         self.control_plane: dict = {"state": "not_run"}
@@ -117,7 +119,17 @@ class FleetScheduler:
                     self.control_plane = self.maintain()
                 except Exception as error:
                     self.control_plane = {"state": "retry", "code": type(error).__name__}
-            self.next_control = now + 60
+                # The signed COMBO pump can return HTTP 200 while reporting a
+                # busy central lock inside steps. Do not retry that lock every
+                # minute when WordPress is overloaded. Other lanes continue.
+                steps = self.control_plane.get("steps", {}) if isinstance(self.control_plane, dict) else {}
+                connections = steps.get("connections", {}) if isinstance(steps, dict) else {}
+                busy = (self.control_plane.get("state") in {"retry", "busy"}
+                        or (isinstance(connections, dict)
+                            and connections.get("code") == "mswpc108_control_connection_busy"))
+                self.control_busy_streak = min(4, self.control_busy_streak + 1) if busy else 0
+                self.control_retry_seconds = min(900, 60 * (2 ** self.control_busy_streak))
+            self.next_control = now + self.control_retry_seconds
         if now >= self.next_central:
             try:
                 code = self.wake(self.central)
@@ -171,6 +183,7 @@ class FleetScheduler:
                   "approved_satellites": len(active_roster), "roster_refreshed_at": int(self.refreshed),
                   "accepted_this_cycle": ok, "failed_this_cycle": failed,
                   "central_control_plane": self.control_plane,
+                  "control_retry_seconds": self.control_retry_seconds,
                   "data_lane": self.data_lane,
                   "cadence_seconds": 60, "satellites_per_cycle": 3, "nodes": self.observed}
         status["central_wp_cron_seconds"] = 300
