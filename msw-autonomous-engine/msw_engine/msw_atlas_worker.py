@@ -76,8 +76,9 @@ def main():
     ROOT.mkdir(mode=0o700,exist_ok=True)
     require(ROOT.resolve()==ROOT and ROOT.stat().st_mode&0o077==0,'root')
     env,doc=pin()
-    for path,h in doc['target']['files']:
-        require(blob(read(RUNTIME/'release'/path))==h,'runtime_pin')
+    for path,h,size in doc['target']['files']:
+        source=read(RUNTIME/'release'/path)
+        require(len(source)==size and blob(source)==h,'runtime_pin')
     receipt=json.loads(read(OFF/'libraries/install-v2.json'))
     require(not receipt['held'] and len(receipt['verified'])==9,'libraries')
     libs=[str(p) for p in (OFF/'libraries').iterdir() if p.is_dir() and p.resolve()==p and any(p.name.startswith(n+'-') for n in receipt['verified'])]
@@ -107,6 +108,7 @@ def main():
                 record=next((x for x in reversed(lines) if x.startswith('MSW_RESULT ')),None)
                 if p.returncode or not record:
                     for line in lines:
+                        if re.fullmatch(r'  File ".*/[a-zA-Z0-9_]+.py", line [0-9]+, in [a-zA-Z0-9_<>]+',line):print('MSWATLASWORKER FRAME',line.rsplit('/',1)[1],flush=True)
                         if re.fullmatch(r'MSW_(REGISTRATION|PAYLOAD) [0-9 ]+',line):print('MSWATLASWORKER',name,line,flush=True)
                     error=next((x[:110] for x in reversed(lines) if re.fullmatch(r"[a-zA-Z.]*Error: [a-zA-Z0-9_.' \-]+",x)),'no_result')
                     print('MSWATLASWORKER HOLD',name,p.returncode,error,flush=True)
