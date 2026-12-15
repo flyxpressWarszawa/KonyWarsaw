@@ -374,3 +374,19 @@ if __name__ == "__main__":
     except Exception as exc:
         # Never leak exception text; it could contain URLs, paths or secret headers.
         note("HOLD", reason=type(exc).__name__ + "_" + str(exc)[:65])
+
+    # A separate, fail-closed local planning ingress, before the existing pinned
+    # supervisor is launched. The voice installer and its contract are unchanged.
+    if os.getenv("RENDER_SERVICE_ID") == SERVICE:
+        try:
+            entry = Path(__file__).resolve().with_name("router_pr63_entry") / "install_entry.py"
+            if entry.is_file() and entry.resolve() == entry:
+                result = subprocess.run(
+                    [str(PY), "-I", "-B", "-u", str(entry)],
+                    stdin=subprocess.DEVNULL, timeout=100, check=False,
+                )
+                print("MSW_PR63_ENTRY_BOOT " + json.dumps({"returncode": result.returncode}), flush=True)
+            else:
+                print("MSW_PR63_ENTRY_BOOT HOLD missing_source", flush=True)
+        except Exception as exc:
+            print("MSW_PR63_ENTRY_BOOT HOLD " + type(exc).__name__, flush=True)
