@@ -42,6 +42,13 @@ def inspect_result(name,out,edges,count):
     expected={'flowchart LR',*(a+' --> '+b for a,b in edges)}
     require(edges and len(lines)==len(expected) and set(lines)==expected,'graph')
     return dict(edges=len(edges))
+def extract_result(lines,name):
+    records=[line for line in lines if line.startswith('MSW_RESULT ')]
+    require(len(records)==1,'proof')
+    try:row=json.loads(records[0][11:])
+    except (json.JSONDecodeError,TypeError,ValueError):raise ValueError('proof')
+    require(isinstance(row,dict) and row.get('name')==name and row.get('enabled') is True,'proof')
+    return row
 def run(name,libs):
     work=Path.cwd()
     area=work/'release'
@@ -119,16 +126,17 @@ def main():
                 p=subprocess.run([sys.executable,'-I','-B','-u',__file__,name,*libs],cwd=work,env=runtime,
                     stdin=subprocess.DEVNULL,stderr=subprocess.STDOUT,stdout=subprocess.PIPE,timeout=60)
                 lines=p.stdout.decode('utf8','replace').splitlines()
-                record=next((x for x in reversed(lines) if x.startswith('MSW_RESULT ')),None)
-                if p.returncode or not record:
+                row=None
+                if not p.returncode:
+                    try:row=extract_result(lines,name)
+                    except ValueError:pass
+                if p.returncode or row is None:
                     for line in lines:
                         if re.fullmatch(r'  File ".*/[a-zA-Z0-9_]+.py", line [0-9]+, in [a-zA-Z0-9_<>]+',line):print('MSWATLASWORKER FRAME',line.rsplit('/',1)[1],flush=True)
                         if re.fullmatch(r'MSW_(REGISTRATION|PAYLOAD) [0-9 ]+',line):print('MSWATLASWORKER',name,line,flush=True)
                     error=next((x[:110] for x in reversed(lines) if re.fullmatch(r"[a-zA-Z.]*Error: [a-zA-Z0-9_.' \-]+",x)),'no_result')
                     print('MSWATLASWORKER HOLD',name,p.returncode,error,flush=True)
                     continue
-                row=json.loads(record[11:])
-                require(row['name']==name and row['enabled'] is True,'proof')
                 results.append(row)
                 print('MSWATLASWORKER ACTIVE',json.dumps(row),flush=True)
         except Exception as e:
@@ -139,3 +147,4 @@ def main():
 if __name__=='__main__':
     if len(sys.argv)==1:main()
     elif sys.argv[1] in TASKS:run(sys.argv[1],sys.argv[2:])
+
