@@ -36,7 +36,7 @@ def inspect_result(name,out,edges,count):
             return data
         try:data=json.loads(out,object_pairs_hook=unique_object)
         except (json.JSONDecodeError,TypeError,ValueError):raise ValueError('metrics')
-        require(isinstance(data,dict) and type(data.get('total_files')) is int and data['total_files']==count,'metrics')
+        require(isinstance(data,dict) and set(data)=={'total_files'} and type(data.get('total_files')) is int and data['total_files']==count,'metrics')
         return dict(files=count)
     lines=[line.strip() for line in out.splitlines() if line.strip()]
     expected={'flowchart LR',*(a+' --> '+b for a,b in edges)}
