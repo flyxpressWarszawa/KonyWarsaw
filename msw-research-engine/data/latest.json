@@ -1,6 +1,16 @@
 {
   "cis_advisories": [
     {
+      "published": "Wed, 16 Dec 2026 05:17:33 -0500",
+      "title": "Multiple Vulnerabilities in Google Chrome Could Allow for Arbitrary Code Execution",
+      "url": "https://www.cisecurity.org/advisory/multiple-vulnerabilities-in-google-chrome-could-allow-for-arbitrary-code-execution_2026-159"
+    },
+    {
+      "published": "Wed, 16 Dec 2026 01:59:42 -0500",
+      "title": "Multiple Vulnerabilities in Oracle Products Could Allow for Arbitrary Code Execution",
+      "url": "https://www.cisecurity.org/advisory/multiple-vulnerabilities-in-oracle-products-could-allow-for-arbitrary-code-execution_2026-158"
+    },
+    {
       "published": "Tue, 15 Dec 2026 07:35:38 -0500",
       "title": "Multiple Vulnerabilities in Apple Products Could Allow for Arbitrary Code Execution",
       "url": "https://www.cisecurity.org/advisory/multiple-vulnerabilities-in-apple-products-could-allow-for-arbitrary-code-execution_2026-157"
@@ -239,16 +249,6 @@
       "published": "Fri, 09 Oct 2026 17:02:14 -0400",
       "title": "A Vulnerability in Citrix NetScaler ADC and Citrix NetScaler Gateway Could Allow for Remote Code Execution",
       "url": "https://www.cisecurity.org/advisory/a-vulnerability-in-citrix-netscaler-adc-and-citrix-netscaler-gateway-could-allow-for-remote-code-execution_2026-110"
-    },
-    {
-      "published": "Wed, 07 Oct 2026 00:18:16 -0400",
-      "title": "Multiple Vulnerabilities in Google Chrome Could Allow for Arbitrary Code Execution",
-      "url": "https://www.cisecurity.org/advisory/multiple-vulnerabilities-in-google-chrome-could-allow-for-arbitrary-code-execution_2026-109"
-    },
-    {
-      "published": "Fri, 02 Oct 2026 09:31:11 -0400",
-      "title": "A Vulnerability in Fortinet FortiMail Could Allow for Arbitrary Code Execution",
-      "url": "https://www.cisecurity.org/advisory/a-vulnerability-in-fortinet-fortimail-could-allow-for-arbitrary-code-execution_2026-108"
     }
   ],
   "cisa_kev": [
@@ -7269,12 +7269,12 @@
     "publishing_unreviewed_articles": false,
     "training_models": false
   },
-  "retrieved_utc": "2026-12-16T00:25:23.037775+00:00",
+  "retrieved_utc": "2026-12-16T15:25:59.977452+00:00",
   "schema": "msw-public-research/v1",
   "source_sha256": {
-    "cis_feed_digest": "fbf57ae0f9e0419d381b0cae8a60e541b75d3014c586b64a9ffdf3761b947c92",
+    "cis_feed_digest": "46cdd070f72dae8c24da2e06682583b0a5361fdb0f325c4638e922fccf03772d",
     "cisa_body_digest": "fcc812c1421b90122420d51b05cb6229d1a87cd6f4ca3123b594a1816a66deb0",
-    "openalex_pages_digest": "1b43a24982b077c795b0a4be9287d1807e0cedad03362c5babaad841f7bcba99"
+    "openalex_pages_digest": "c054c1297dcc994a47c8e0780c0cac4656b2e011ac1696f97076ba60eeaeb600"
   },
   "topics": [
     {
@@ -7908,18 +7908,18 @@
       "subfield": "Psychiatry and Mental health"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T10043",
-      "name": "Substance Abuse Treatment and Outcomes",
-      "subfield": "Epidemiology"
-    },
-    {
       "domain": "Life Sciences",
       "field": "Agricultural and Biological Sciences",
       "id": "T12455",
       "name": "Mediterranean and Iberian flora and fauna",
       "subfield": "Plant Science"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T10043",
+      "name": "Substance Abuse Treatment and Outcomes",
+      "subfield": "Epidemiology"
     },
     {
       "domain": "Social Sciences",
@@ -7965,17 +7965,17 @@
     },
     {
       "domain": "Social Sciences",
-      "field": "Business, Management and Accounting",
-      "id": "T14030",
-      "name": "Taxation and Legal Issues",
-      "subfield": "Accounting"
-    },
-    {
-      "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T13296",
       "name": "Sociology, History and Politics of Sport",
       "subfield": "Sociology and Political Science"
+    },
+    {
+      "domain": "Social Sciences",
+      "field": "Business, Management and Accounting",
+      "id": "T14030",
+      "name": "Taxation and Legal Issues",
+      "subfield": "Accounting"
     },
     {
       "domain": "Social Sciences",
@@ -8377,18 +8377,18 @@
       "subfield": "Civil and Structural Engineering"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Health Professions",
-      "id": "T13896",
-      "name": "Health Services Management and Policy",
-      "subfield": "General Health Professions"
-    },
-    {
       "domain": "Physical Sciences",
       "field": "Physics and Astronomy",
       "id": "T10026",
       "name": "Galaxies: Formation, Evolution, Phenomena",
       "subfield": "Astronomy and Astrophysics"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Health Professions",
+      "id": "T13896",
+      "name": "Health Services Management and Policy",
+      "subfield": "General Health Professions"
     },
     {
       "domain": "Social Sciences",
@@ -8533,13 +8533,6 @@
     {
       "domain": "Health Sciences",
       "field": "Medicine",
-      "id": "T10189",
-      "name": "Anesthesia and Pain Management",
-      "subfield": "Anesthesiology and Pain Medicine"
-    },
-    {
-      "domain": "Health Sciences",
-      "field": "Medicine",
       "id": "T10352",
       "name": "Physical Activity and Health",
       "subfield": "Public Health, Environmental and Occupational Health"
@@ -8547,9 +8540,23 @@
     {
       "domain": "Health Sciences",
       "field": "Medicine",
+      "id": "T10189",
+      "name": "Anesthesia and Pain Management",
+      "subfield": "Anesthesiology and Pain Medicine"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
       "id": "T10060",
       "name": "Smoking Behavior and Cessation",
       "subfield": "Public Health, Environmental and Occupational Health"
+    },
+    {
+      "domain": "Social Sciences",
+      "field": "Arts and Humanities",
+      "id": "T12170",
+      "name": "History and Theory of Mathematics",
+      "subfield": "History and Philosophy of Science"
     },
     {
       "domain": "Social Sciences",
@@ -8564,13 +8571,6 @@
       "id": "T10391",
       "name": "Healthcare Policy and Management",
       "subfield": "Economics and Econometrics"
-    },
-    {
-      "domain": "Social Sciences",
-      "field": "Arts and Humanities",
-      "id": "T12170",
-      "name": "History and Theory of Mathematics",
-      "subfield": "History and Philosophy of Science"
     },
     {
       "domain": "Physical Sciences",
@@ -8657,18 +8657,18 @@
       "subfield": "Nuclear and High Energy Physics"
     },
     {
-      "domain": "Life Sciences",
-      "field": "Biochemistry, Genetics and Molecular Biology",
-      "id": "T10120",
-      "name": "Bacterial Genetics and Biotechnology",
-      "subfield": "Genetics"
-    },
-    {
       "domain": "Health Sciences",
       "field": "Medicine",
       "id": "T10600",
       "name": "Reproductive Health and Contraception",
       "subfield": "Public Health, Environmental and Occupational Health"
+    },
+    {
+      "domain": "Life Sciences",
+      "field": "Biochemistry, Genetics and Molecular Biology",
+      "id": "T10120",
+      "name": "Bacterial Genetics and Biotechnology",
+      "subfield": "Genetics"
     },
     {
       "domain": "Life Sciences",
@@ -8804,18 +8804,18 @@
       "subfield": "Anesthesiology and Pain Medicine"
     },
     {
-      "domain": "Life Sciences",
-      "field": "Biochemistry, Genetics and Molecular Biology",
-      "id": "T10044",
-      "name": "Protein Structure and Dynamics",
-      "subfield": "Molecular Biology"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Business, Management and Accounting",
       "id": "T10006",
       "name": "Job Satisfaction and Organizational Behavior",
       "subfield": "Organizational Behavior and Human Resource Management"
+    },
+    {
+      "domain": "Life Sciences",
+      "field": "Biochemistry, Genetics and Molecular Biology",
+      "id": "T10044",
+      "name": "Protein Structure and Dynamics",
+      "subfield": "Molecular Biology"
     },
     {
       "domain": "Health Sciences",
@@ -8847,17 +8847,17 @@
     },
     {
       "domain": "Social Sciences",
-      "field": "Psychology",
-      "id": "T11132",
-      "name": "Psychoanalysis and Psychopathology Research",
-      "subfield": "Clinical Psychology"
-    },
-    {
-      "domain": "Social Sciences",
       "field": "Arts and Humanities",
       "id": "T13766",
       "name": "Media, Journalism, and Communication History",
       "subfield": "History"
+    },
+    {
+      "domain": "Social Sciences",
+      "field": "Psychology",
+      "id": "T11132",
+      "name": "Psychoanalysis and Psychopathology Research",
+      "subfield": "Clinical Psychology"
     },
     {
       "domain": "Social Sciences",
@@ -9007,18 +9007,18 @@
       "subfield": "Communication"
     },
     {
-      "domain": "Social Sciences",
-      "field": "Arts and Humanities",
-      "id": "T12777",
-      "name": "Philosophy, History, and Historiography",
-      "subfield": "History"
-    },
-    {
       "domain": "Physical Sciences",
       "field": "Computer Science",
       "id": "T10036",
       "name": "Advanced Neural Network Applications",
       "subfield": "Computer Vision and Pattern Recognition"
+    },
+    {
+      "domain": "Social Sciences",
+      "field": "Arts and Humanities",
+      "id": "T12777",
+      "name": "Philosophy, History, and Historiography",
+      "subfield": "History"
     },
     {
       "domain": "Life Sciences",
@@ -9028,18 +9028,18 @@
       "subfield": "Genetics"
     },
     {
-      "domain": "Social Sciences",
-      "field": "Arts and Humanities",
-      "id": "T12514",
-      "name": "Fashion and Cultural Textiles",
-      "subfield": "Visual Arts and Performing Arts"
-    },
-    {
       "domain": "Physical Sciences",
       "field": "Engineering",
       "id": "T10173",
       "name": "Computational Fluid Dynamics and Aerodynamics",
       "subfield": "Computational Mechanics"
+    },
+    {
+      "domain": "Social Sciences",
+      "field": "Arts and Humanities",
+      "id": "T12514",
+      "name": "Fashion and Cultural Textiles",
+      "subfield": "Visual Arts and Performing Arts"
     },
     {
       "domain": "Health Sciences",
@@ -9105,18 +9105,18 @@
       "subfield": "Education"
     },
     {
-      "domain": "Life Sciences",
-      "field": "Agricultural and Biological Sciences",
-      "id": "T14127",
-      "name": "Food Nutrient Composition and Product Development",
-      "subfield": "Food Science"
-    },
-    {
       "domain": "Health Sciences",
       "field": "Medicine",
       "id": "T10227",
       "name": "Acute Ischemic Stroke Management",
       "subfield": "Clinical Neurology"
+    },
+    {
+      "domain": "Life Sciences",
+      "field": "Agricultural and Biological Sciences",
+      "id": "T14127",
+      "name": "Food Nutrient Composition and Product Development",
+      "subfield": "Food Science"
     },
     {
       "domain": "Social Sciences",
@@ -9155,17 +9155,17 @@
     },
     {
       "domain": "Social Sciences",
-      "field": "Arts and Humanities",
-      "id": "T13174",
-      "name": "American and British Literature Analysis",
-      "subfield": "Literature and Literary Theory"
-    },
-    {
-      "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T10102",
       "name": "scientometrics and bibliometrics research",
       "subfield": "Library and Information Sciences"
+    },
+    {
+      "domain": "Social Sciences",
+      "field": "Arts and Humanities",
+      "id": "T13174",
+      "name": "American and British Literature Analysis",
+      "subfield": "Literature and Literary Theory"
     },
     {
       "domain": "Physical Sciences",
@@ -9203,18 +9203,18 @@
       "subfield": "Fluid Flow and Transfer Processes"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T10202",
-      "name": "Lung Cancer Diagnosis and Treatment",
-      "subfield": "Pulmonary and Respiratory Medicine"
-    },
-    {
       "domain": "Physical Sciences",
       "field": "Computer Science",
       "id": "T10181",
       "name": "Natural Language Processing Techniques",
       "subfield": "Artificial Intelligence"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T10202",
+      "name": "Lung Cancer Diagnosis and Treatment",
+      "subfield": "Pulmonary and Respiratory Medicine"
     },
     {
       "domain": "Physical Sciences",
@@ -9231,18 +9231,18 @@
       "subfield": "Political Science and International Relations"
     },
     {
-      "domain": "Life Sciences",
-      "field": "Agricultural and Biological Sciences",
-      "id": "T12606",
-      "name": "Diptera species taxonomy and behavior",
-      "subfield": "Ecology, Evolution, Behavior and Systematics"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Business, Management and Accounting",
       "id": "T10115",
       "name": "Corporate Social Responsibility Reporting",
       "subfield": "Strategy and Management"
+    },
+    {
+      "domain": "Life Sciences",
+      "field": "Agricultural and Biological Sciences",
+      "id": "T12606",
+      "name": "Diptera species taxonomy and behavior",
+      "subfield": "Ecology, Evolution, Behavior and Systematics"
     },
     {
       "domain": "Health Sciences",
@@ -9315,18 +9315,18 @@
       "subfield": "Astronomy and Astrophysics"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Materials Science",
-      "id": "T10132",
-      "name": "Advanced ceramic materials synthesis",
-      "subfield": "Ceramics and Composites"
-    },
-    {
       "domain": "Life Sciences",
       "field": "Agricultural and Biological Sciences",
       "id": "T10616",
       "name": "Smart Agriculture and AI",
       "subfield": "Plant Science"
+    },
+    {
+      "domain": "Physical Sciences",
+      "field": "Materials Science",
+      "id": "T10132",
+      "name": "Advanced ceramic materials synthesis",
+      "subfield": "Ceramics and Composites"
     },
     {
       "domain": "Social Sciences",
@@ -9448,18 +9448,18 @@
       "subfield": "Safety, Risk, Reliability and Quality"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Chemistry",
-      "id": "T10908",
-      "name": "Analytical Chemistry and Chromatography",
-      "subfield": "Analytical Chemistry"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Arts and Humanities",
       "id": "T10258",
       "name": "Philosophy and Theoretical Science",
       "subfield": "Philosophy"
+    },
+    {
+      "domain": "Physical Sciences",
+      "field": "Chemistry",
+      "id": "T10908",
+      "name": "Analytical Chemistry and Chromatography",
+      "subfield": "Analytical Chemistry"
     },
     {
       "domain": "Social Sciences",
@@ -9554,17 +9554,17 @@
     },
     {
       "domain": "Social Sciences",
-      "field": "Arts and Humanities",
-      "id": "T13347",
-      "name": "Christian Theology and Mission",
-      "subfield": "Religious studies"
-    },
-    {
-      "domain": "Social Sciences",
       "field": "Decision Sciences",
       "id": "T10050",
       "name": "Multi-Criteria Decision Making",
       "subfield": "Management Science and Operations Research"
+    },
+    {
+      "domain": "Social Sciences",
+      "field": "Arts and Humanities",
+      "id": "T13347",
+      "name": "Christian Theology and Mission",
+      "subfield": "Religious studies"
     },
     {
       "domain": "Physical Sciences",
@@ -9572,6 +9572,13 @@
       "id": "T10236",
       "name": "Aquatic Ecosystems and Phytoplankton Dynamics",
       "subfield": "Environmental Chemistry"
+    },
+    {
+      "domain": "Physical Sciences",
+      "field": "Mathematics",
+      "id": "T13500",
+      "name": "Probability and Statistical Research",
+      "subfield": "Statistics and Probability"
     },
     {
       "domain": "Health Sciences",
@@ -9589,17 +9596,17 @@
     },
     {
       "domain": "Social Sciences",
-      "field": "Arts and Humanities",
-      "id": "T13519",
-      "name": "Historical Architecture and Urbanism",
-      "subfield": "History"
-    },
-    {
-      "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T12931",
       "name": "Educational Methods and Outcomes",
       "subfield": "Education"
+    },
+    {
+      "domain": "Social Sciences",
+      "field": "Arts and Humanities",
+      "id": "T13519",
+      "name": "Historical Architecture and Urbanism",
+      "subfield": "History"
     },
     {
       "domain": "Social Sciences",
@@ -9621,13 +9628,6 @@
       "id": "T12754",
       "name": "Plant Growth and Agriculture Techniques",
       "subfield": "Soil Science"
-    },
-    {
-      "domain": "Physical Sciences",
-      "field": "Mathematics",
-      "id": "T13500",
-      "name": "Probability and Statistical Research",
-      "subfield": "Statistics and Probability"
     },
     {
       "domain": "Health Sciences",
@@ -9721,6 +9721,13 @@
       "subfield": "Cardiology and Cardiovascular Medicine"
     },
     {
+      "domain": "Physical Sciences",
+      "field": "Mathematics",
+      "id": "T10061",
+      "name": "Algebraic Geometry and Number Theory",
+      "subfield": "Geometry and Topology"
+    },
+    {
       "domain": "Social Sciences",
       "field": "Arts and Humanities",
       "id": "T12990",
@@ -9754,13 +9761,6 @@
       "id": "T10350",
       "name": "Electronic Health Records Systems",
       "subfield": "Health Information Management"
-    },
-    {
-      "domain": "Physical Sciences",
-      "field": "Mathematics",
-      "id": "T10061",
-      "name": "Algebraic Geometry and Number Theory",
-      "subfield": "Geometry and Topology"
     },
     {
       "domain": "Physical Sciences",
@@ -9931,18 +9931,18 @@
       "subfield": "Education"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T10322",
-      "name": "Respiratory Support and Mechanisms",
-      "subfield": "Pulmonary and Respiratory Medicine"
-    },
-    {
       "domain": "Physical Sciences",
       "field": "Physics and Astronomy",
       "id": "T12836",
       "name": "History and Developments in Astronomy",
       "subfield": "Astronomy and Astrophysics"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T10322",
+      "name": "Respiratory Support and Mechanisms",
+      "subfield": "Pulmonary and Respiratory Medicine"
     },
     {
       "domain": "Social Sciences",
@@ -10023,6 +10023,13 @@
     },
     {
       "domain": "Physical Sciences",
+      "field": "Mathematics",
+      "id": "T12504",
+      "name": "Mathematics and Applications",
+      "subfield": "Geometry and Topology"
+    },
+    {
+      "domain": "Physical Sciences",
       "field": "Computer Science",
       "id": "T10138",
       "name": "Network Traffic and Congestion Control",
@@ -10099,18 +10106,18 @@
       "subfield": "Philosophy"
     },
     {
-      "domain": "Life Sciences",
-      "field": "Immunology and Microbiology",
-      "id": "T10296",
-      "name": "Vector-borne infectious diseases",
-      "subfield": "Parasitology"
-    },
-    {
       "domain": "Physical Sciences",
       "field": "Computer Science",
       "id": "T10052",
       "name": "Medical Image Segmentation Techniques",
       "subfield": "Computer Vision and Pattern Recognition"
+    },
+    {
+      "domain": "Life Sciences",
+      "field": "Immunology and Microbiology",
+      "id": "T10296",
+      "name": "Vector-borne infectious diseases",
+      "subfield": "Parasitology"
     },
     {
       "domain": "Life Sciences",
@@ -10125,13 +10132,6 @@
       "id": "T10517",
       "name": "Financial Literacy, Pension, Retirement Analysis",
       "subfield": "Finance"
-    },
-    {
-      "domain": "Physical Sciences",
-      "field": "Mathematics",
-      "id": "T12504",
-      "name": "Mathematics and Applications",
-      "subfield": "Geometry and Topology"
     },
     {
       "domain": "Social Sciences",
@@ -10178,23 +10178,16 @@
     {
       "domain": "Social Sciences",
       "field": "Arts and Humanities",
-      "id": "T12324",
-      "name": "History of Medicine Studies",
-      "subfield": "History"
-    },
-    {
-      "domain": "Social Sciences",
-      "field": "Arts and Humanities",
       "id": "T12266",
       "name": "Byzantine Studies and History",
       "subfield": "Classics"
     },
     {
       "domain": "Social Sciences",
-      "field": "Social Sciences",
-      "id": "T13210",
-      "name": "Historical Turkish Studies",
-      "subfield": "Political Science and International Relations"
+      "field": "Arts and Humanities",
+      "id": "T12324",
+      "name": "History of Medicine Studies",
+      "subfield": "History"
     },
     {
       "domain": "Physical Sciences",
@@ -10202,6 +10195,13 @@
       "id": "T10270",
       "name": "Blockchain Technology Applications and Security",
       "subfield": "Information Systems"
+    },
+    {
+      "domain": "Social Sciences",
+      "field": "Social Sciences",
+      "id": "T13210",
+      "name": "Historical Turkish Studies",
+      "subfield": "Political Science and International Relations"
     },
     {
       "domain": "Physical Sciences",
@@ -10246,18 +10246,18 @@
       "subfield": "Ecology, Evolution, Behavior and Systematics"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T10308",
-      "name": "Systemic Lupus Erythematosus Research",
-      "subfield": "Rheumatology"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Psychology",
       "id": "T10547",
       "name": "Education, Achievement, and Giftedness",
       "subfield": "Developmental and Educational Psychology"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T10308",
+      "name": "Systemic Lupus Erythematosus Research",
+      "subfield": "Rheumatology"
     },
     {
       "domain": "Social Sciences",
@@ -10359,17 +10359,24 @@
     },
     {
       "domain": "Life Sciences",
+      "field": "Agricultural and Biological Sciences",
+      "id": "T10076",
+      "name": "Plant-Microbe Interactions and Immunity",
+      "subfield": "Plant Science"
+    },
+    {
+      "domain": "Life Sciences",
       "field": "Biochemistry, Genetics and Molecular Biology",
       "id": "T10433",
       "name": "Carcinogens and Genotoxicity Assessment",
       "subfield": "Cancer Research"
     },
     {
-      "domain": "Life Sciences",
-      "field": "Agricultural and Biological Sciences",
-      "id": "T10076",
-      "name": "Plant-Microbe Interactions and Immunity",
-      "subfield": "Plant Science"
+      "domain": "Social Sciences",
+      "field": "Decision Sciences",
+      "id": "T10315",
+      "name": "Decision-Making and Behavioral Economics",
+      "subfield": "General Decision Sciences"
     },
     {
       "domain": "Life Sciences",
@@ -10380,23 +10387,16 @@
     },
     {
       "domain": "Social Sciences",
-      "field": "Decision Sciences",
-      "id": "T10315",
-      "name": "Decision-Making and Behavioral Economics",
-      "subfield": "General Decision Sciences"
+      "field": "Social Sciences",
+      "id": "T11003",
+      "name": "Disability Rights and Representation",
+      "subfield": "Sociology and Political Science"
     },
     {
       "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T10349",
       "name": "Migration and Labor Dynamics",
-      "subfield": "Sociology and Political Science"
-    },
-    {
-      "domain": "Social Sciences",
-      "field": "Social Sciences",
-      "id": "T11003",
-      "name": "Disability Rights and Representation",
       "subfield": "Sociology and Political Science"
     },
     {
@@ -10498,13 +10498,6 @@
       "subfield": "Urology"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Chemistry",
-      "id": "T10721",
-      "name": "Surfactants and Colloidal Systems",
-      "subfield": "Physical and Theoretical Chemistry"
-    },
-    {
       "domain": "Life Sciences",
       "field": "Biochemistry, Genetics and Molecular Biology",
       "id": "T10066",
@@ -10566,6 +10559,13 @@
       "id": "T11380",
       "name": "Child Welfare and Adoption",
       "subfield": "Sociology and Political Science"
+    },
+    {
+      "domain": "Physical Sciences",
+      "field": "Chemistry",
+      "id": "T10721",
+      "name": "Surfactants and Colloidal Systems",
+      "subfield": "Physical and Theoretical Chemistry"
     },
     {
       "domain": "Health Sciences",
@@ -10638,18 +10638,18 @@
       "subfield": "Oncology"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T10105",
-      "name": "Osteoarthritis Treatment and Mechanisms",
-      "subfield": "Rheumatology"
-    },
-    {
       "domain": "Physical Sciences",
       "field": "Environmental Science",
       "id": "T10930",
       "name": "Flood Risk Assessment and Management",
       "subfield": "Global and Planetary Change"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T10105",
+      "name": "Osteoarthritis Treatment and Mechanisms",
+      "subfield": "Rheumatology"
     },
     {
       "domain": "Physical Sciences",
@@ -10680,6 +10680,13 @@
       "subfield": "Global and Planetary Change"
     },
     {
+      "domain": "Social Sciences",
+      "field": "Social Sciences",
+      "id": "T10574",
+      "name": "Crime Patterns and Interventions",
+      "subfield": "Sociology and Political Science"
+    },
+    {
       "domain": "Physical Sciences",
       "field": "Materials Science",
       "id": "T11853",
@@ -10692,13 +10699,6 @@
       "id": "T10238",
       "name": "Spine and Intervertebral Disc Pathology",
       "subfield": "Orthopedics and Sports Medicine"
-    },
-    {
-      "domain": "Social Sciences",
-      "field": "Social Sciences",
-      "id": "T10574",
-      "name": "Crime Patterns and Interventions",
-      "subfield": "Sociology and Political Science"
     },
     {
       "domain": "Health Sciences",
@@ -10745,13 +10745,6 @@
     {
       "domain": "Health Sciences",
       "field": "Medicine",
-      "id": "T10837",
-      "name": "Dermatology and Skin Diseases",
-      "subfield": "Dermatology"
-    },
-    {
-      "domain": "Health Sciences",
-      "field": "Medicine",
       "id": "T10340",
       "name": "Hepatitis B Virus Studies",
       "subfield": "Epidemiology"
@@ -10769,6 +10762,13 @@
       "id": "T10323",
       "name": "Analog and Mixed-Signal Circuit Design",
       "subfield": "Electrical and Electronic Engineering"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T10837",
+      "name": "Dermatology and Skin Diseases",
+      "subfield": "Dermatology"
     },
     {
       "domain": "Social Sciences",
@@ -10841,6 +10841,13 @@
       "subfield": "Electrical and Electronic Engineering"
     },
     {
+      "domain": "Social Sciences",
+      "field": "Social Sciences",
+      "id": "T14414",
+      "name": "Artificial Intelligence in Education",
+      "subfield": "Education"
+    },
+    {
       "domain": "Life Sciences",
       "field": "Agricultural and Biological Sciences",
       "id": "T11957",
@@ -10853,13 +10860,6 @@
       "id": "T10509",
       "name": "Religion, Spirituality, and Psychology",
       "subfield": "Health"
-    },
-    {
-      "domain": "Social Sciences",
-      "field": "Social Sciences",
-      "id": "T14414",
-      "name": "Artificial Intelligence in Education",
-      "subfield": "Education"
     },
     {
       "domain": "Health Sciences",
@@ -10932,18 +10932,18 @@
       "subfield": "Molecular Biology"
     },
     {
-      "domain": "Social Sciences",
-      "field": "Social Sciences",
-      "id": "T12725",
-      "name": "Railways and European Transport Policy",
-      "subfield": "Transportation"
-    },
-    {
       "domain": "Physical Sciences",
       "field": "Computer Science",
       "id": "T10100",
       "name": "Metaheuristic Optimization Algorithms Research",
       "subfield": "Artificial Intelligence"
+    },
+    {
+      "domain": "Social Sciences",
+      "field": "Social Sciences",
+      "id": "T12725",
+      "name": "Railways and European Transport Policy",
+      "subfield": "Transportation"
     },
     {
       "domain": "Physical Sciences",
@@ -10995,18 +10995,18 @@
       "subfield": "Management, Monitoring, Policy and Law"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T10218",
-      "name": "Sepsis Diagnosis and Treatment",
-      "subfield": "Critical Care and Intensive Care Medicine"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T12148",
       "name": "Brazilian Legal Issues",
       "subfield": "Law"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T10218",
+      "name": "Sepsis Diagnosis and Treatment",
+      "subfield": "Critical Care and Intensive Care Medicine"
     },
     {
       "domain": "Social Sciences",
@@ -11051,18 +11051,18 @@
       "subfield": "Religious studies"
     },
     {
-      "domain": "Life Sciences",
-      "field": "Biochemistry, Genetics and Molecular Biology",
-      "id": "T10434",
-      "name": "Chromosomal and Genetic Variations",
-      "subfield": "Genetics"
-    },
-    {
       "domain": "Physical Sciences",
       "field": "Engineering",
       "id": "T11223",
       "name": "Maritime Ports and Logistics",
       "subfield": "Industrial and Manufacturing Engineering"
+    },
+    {
+      "domain": "Life Sciences",
+      "field": "Biochemistry, Genetics and Molecular Biology",
+      "id": "T10434",
+      "name": "Chromosomal and Genetic Variations",
+      "subfield": "Genetics"
     },
     {
       "domain": "Social Sciences",
@@ -11079,13 +11079,6 @@
       "subfield": "Law"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Chemistry",
-      "id": "T11831",
-      "name": "Chemical Synthesis and Reactions",
-      "subfield": "Organic Chemistry"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Arts and Humanities",
       "id": "T14322",
@@ -11100,11 +11093,25 @@
       "subfield": "Metals and Alloys"
     },
     {
+      "domain": "Physical Sciences",
+      "field": "Computer Science",
+      "id": "T10792",
+      "name": "Matrix Theory and Algorithms",
+      "subfield": "Computational Theory and Mathematics"
+    },
+    {
       "domain": "Social Sciences",
       "field": "Arts and Humanities",
       "id": "T12373",
       "name": "Linguistic research and analysis",
       "subfield": "Language and Linguistics"
+    },
+    {
+      "domain": "Physical Sciences",
+      "field": "Chemistry",
+      "id": "T11831",
+      "name": "Chemical Synthesis and Reactions",
+      "subfield": "Organic Chemistry"
     },
     {
       "domain": "Health Sciences",
@@ -11149,11 +11156,11 @@
       "subfield": "Plant Science"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Computer Science",
-      "id": "T10792",
-      "name": "Matrix Theory and Algorithms",
-      "subfield": "Computational Theory and Mathematics"
+      "domain": "Social Sciences",
+      "field": "Social Sciences",
+      "id": "T10355",
+      "name": "Impact of Technology on Adolescents",
+      "subfield": "Sociology and Political Science"
     },
     {
       "domain": "Social Sciences",
@@ -11161,13 +11168,6 @@
       "id": "T10785",
       "name": "Economic Theory and Institutions",
       "subfield": "Economics and Econometrics"
-    },
-    {
-      "domain": "Social Sciences",
-      "field": "Social Sciences",
-      "id": "T10355",
-      "name": "Impact of Technology on Adolescents",
-      "subfield": "Sociology and Political Science"
     },
     {
       "domain": "Social Sciences",
@@ -11275,6 +11275,13 @@
       "subfield": "Plant Science"
     },
     {
+      "domain": "Physical Sciences",
+      "field": "Computer Science",
+      "id": "T10883",
+      "name": "Ethics and Social Impacts of AI",
+      "subfield": "Artificial Intelligence"
+    },
+    {
       "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T12755",
@@ -11287,13 +11294,6 @@
       "id": "T12132",
       "name": "Hymenoptera taxonomy and phylogeny",
       "subfield": "Ecology, Evolution, Behavior and Systematics"
-    },
-    {
-      "domain": "Physical Sciences",
-      "field": "Computer Science",
-      "id": "T10883",
-      "name": "Ethics and Social Impacts of AI",
-      "subfield": "Artificial Intelligence"
     },
     {
       "domain": "Physical Sciences",
@@ -11310,6 +11310,13 @@
       "subfield": "Oncology"
     },
     {
+      "domain": "Physical Sciences",
+      "field": "Engineering",
+      "id": "T10339",
+      "name": "Advanced Numerical Methods in Computational Mathematics",
+      "subfield": "Computational Mechanics"
+    },
+    {
       "domain": "Life Sciences",
       "field": "Agricultural and Biological Sciences",
       "id": "T10486",
@@ -11324,13 +11331,6 @@
       "subfield": "Small Animals"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Engineering",
-      "id": "T10339",
-      "name": "Advanced Numerical Methods in Computational Mathematics",
-      "subfield": "Computational Mechanics"
-    },
-    {
       "domain": "Health Sciences",
       "field": "Health Professions",
       "id": "T10114",
@@ -11343,6 +11343,13 @@
       "id": "T13636",
       "name": "Pentecostalism and Christianity Studies",
       "subfield": "Religious studies"
+    },
+    {
+      "domain": "Physical Sciences",
+      "field": "Mathematics",
+      "id": "T10588",
+      "name": "Mathematical Dynamics and Fractals",
+      "subfield": "Mathematical Physics"
     },
     {
       "domain": "Social Sciences",
@@ -11380,6 +11387,13 @@
       "subfield": "Health, Toxicology and Mutagenesis"
     },
     {
+      "domain": "Social Sciences",
+      "field": "Economics, Econometrics and Finance",
+      "id": "T11014",
+      "name": "Agglomeration and Urban Systems",
+      "subfield": "Economics and Econometrics"
+    },
+    {
       "domain": "Health Sciences",
       "field": "Medicine",
       "id": "T10902",
@@ -11389,23 +11403,9 @@
     {
       "domain": "Social Sciences",
       "field": "Economics, Econometrics and Finance",
-      "id": "T11014",
-      "name": "Agglomeration and Urban Systems",
-      "subfield": "Economics and Econometrics"
-    },
-    {
-      "domain": "Social Sciences",
-      "field": "Economics, Econometrics and Finance",
       "id": "T11742",
       "name": "Economic Theory and Policy",
       "subfield": "General Economics, Econometrics and Finance"
-    },
-    {
-      "domain": "Physical Sciences",
-      "field": "Mathematics",
-      "id": "T10588",
-      "name": "Mathematical Dynamics and Fractals",
-      "subfield": "Mathematical Physics"
     },
     {
       "domain": "Physical Sciences",
@@ -11464,18 +11464,18 @@
       "subfield": "Philosophy"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Chemistry",
-      "id": "T11809",
-      "name": "Advanced NMR Techniques and Applications",
-      "subfield": "Spectroscopy"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Arts and Humanities",
       "id": "T10778",
       "name": "Philosophy of Biology and Scientific Explanation",
       "subfield": "History and Philosophy of Science"
+    },
+    {
+      "domain": "Physical Sciences",
+      "field": "Chemistry",
+      "id": "T11809",
+      "name": "Advanced NMR Techniques and Applications",
+      "subfield": "Spectroscopy"
     },
     {
       "domain": "Life Sciences",
@@ -11492,20 +11492,6 @@
       "subfield": "Analytical Chemistry"
     },
     {
-      "domain": "Social Sciences",
-      "field": "Arts and Humanities",
-      "id": "T12837",
-      "name": "American Environmental and Regional History",
-      "subfield": "History"
-    },
-    {
-      "domain": "Physical Sciences",
-      "field": "Earth and Planetary Sciences",
-      "id": "T10643",
-      "name": "Marine and coastal plant biology",
-      "subfield": "Oceanography"
-    },
-    {
       "domain": "Physical Sciences",
       "field": "Engineering",
       "id": "T10713",
@@ -11513,11 +11499,32 @@
       "subfield": "Civil and Structural Engineering"
     },
     {
+      "domain": "Physical Sciences",
+      "field": "Mathematics",
+      "id": "T10482",
+      "name": "Mathematical and Theoretical Epidemiology and Ecology Models",
+      "subfield": "Applied Mathematics"
+    },
+    {
+      "domain": "Social Sciences",
+      "field": "Arts and Humanities",
+      "id": "T12837",
+      "name": "American Environmental and Regional History",
+      "subfield": "History"
+    },
+    {
       "domain": "Social Sciences",
       "field": "Psychology",
       "id": "T10485",
       "name": "Bullying, Victimization, and Aggression",
       "subfield": "Social Psychology"
+    },
+    {
+      "domain": "Physical Sciences",
+      "field": "Earth and Planetary Sciences",
+      "id": "T10643",
+      "name": "Marine and coastal plant biology",
+      "subfield": "Oceanography"
     },
     {
       "domain": "Social Sciences",
@@ -11560,13 +11567,6 @@
       "id": "T12995",
       "name": "Urban Development and Cultural Heritage",
       "subfield": "Urban Studies"
-    },
-    {
-      "domain": "Physical Sciences",
-      "field": "Mathematics",
-      "id": "T10482",
-      "name": "Mathematical and Theoretical Epidemiology and Ecology Models",
-      "subfield": "Applied Mathematics"
     },
     {
       "domain": "Physical Sciences",
@@ -11632,18 +11632,18 @@
       "subfield": "Visual Arts and Performing Arts"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T10253",
-      "name": "Sarcoma Diagnosis and Treatment",
-      "subfield": "Oncology"
-    },
-    {
       "domain": "Physical Sciences",
       "field": "Engineering",
       "id": "T10472",
       "name": "Semiconductor materials and devices",
       "subfield": "Electrical and Electronic Engineering"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T10253",
+      "name": "Sarcoma Diagnosis and Treatment",
+      "subfield": "Oncology"
     },
     {
       "domain": "Health Sciences",
@@ -11675,17 +11675,17 @@
     },
     {
       "domain": "Social Sciences",
-      "field": "Psychology",
-      "id": "T12666",
-      "name": "Historical Psychiatry and Medical Practices",
-      "subfield": "Clinical Psychology"
-    },
-    {
-      "domain": "Social Sciences",
       "field": "Business, Management and Accounting",
       "id": "T13164",
       "name": "Quality and Management Systems",
       "subfield": "Strategy and Management"
+    },
+    {
+      "domain": "Social Sciences",
+      "field": "Psychology",
+      "id": "T12666",
+      "name": "Historical Psychiatry and Medical Practices",
+      "subfield": "Clinical Psychology"
     },
     {
       "domain": "Social Sciences",
@@ -11710,17 +11710,17 @@
     },
     {
       "domain": "Social Sciences",
-      "field": "Arts and Humanities",
-      "id": "T14278",
-      "name": "Marxism and Critical Theory",
-      "subfield": "Philosophy"
-    },
-    {
-      "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T10959",
       "name": "Student Assessment and Feedback",
       "subfield": "Education"
+    },
+    {
+      "domain": "Social Sciences",
+      "field": "Arts and Humanities",
+      "id": "T14278",
+      "name": "Marxism and Critical Theory",
+      "subfield": "Philosophy"
     },
     {
       "domain": "Health Sciences",
@@ -11737,18 +11737,18 @@
       "subfield": "Condensed Matter Physics"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T10151",
-      "name": "Hepatitis C virus research",
-      "subfield": "Hepatology"
-    },
-    {
       "domain": "Physical Sciences",
       "field": "Physics and Astronomy",
       "id": "T10477",
       "name": "Astrophysics and Star Formation Studies",
       "subfield": "Astronomy and Astrophysics"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T10151",
+      "name": "Hepatitis C virus research",
+      "subfield": "Hepatology"
     },
     {
       "domain": "Social Sciences",
@@ -11758,18 +11758,18 @@
       "subfield": "Literature and Literary Theory"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T10408",
-      "name": "Chronic Kidney Disease and Diabetes",
-      "subfield": "Nephrology"
-    },
-    {
       "domain": "Physical Sciences",
       "field": "Physics and Astronomy",
       "id": "T10020",
       "name": "Quantum Information and Cryptography",
       "subfield": "Atomic and Molecular Physics, and Optics"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T10408",
+      "name": "Chronic Kidney Disease and Diabetes",
+      "subfield": "Nephrology"
     },
     {
       "domain": "Physical Sciences",
@@ -11793,13 +11793,6 @@
       "subfield": "Polymers and Plastics"
     },
     {
-      "domain": "Life Sciences",
-      "field": "Biochemistry, Genetics and Molecular Biology",
-      "id": "T10493",
-      "name": "Ion channel regulation and function",
-      "subfield": "Molecular Biology"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T12124",
@@ -11812,6 +11805,13 @@
       "id": "T10524",
       "name": "Traffic control and management",
       "subfield": "Control and Systems Engineering"
+    },
+    {
+      "domain": "Life Sciences",
+      "field": "Biochemistry, Genetics and Molecular Biology",
+      "id": "T10493",
+      "name": "Ion channel regulation and function",
+      "subfield": "Molecular Biology"
     },
     {
       "domain": "Health Sciences",
@@ -11856,13 +11856,6 @@
       "subfield": "Earth-Surface Processes"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Materials Science",
-      "id": "T10544",
-      "name": "Glass properties and applications",
-      "subfield": "Ceramics and Composites"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Business, Management and Accounting",
       "id": "T11161",
@@ -11870,11 +11863,11 @@
       "subfield": "Marketing"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T10327",
-      "name": "Adolescent Sexual and Reproductive Health",
-      "subfield": "Public Health, Environmental and Occupational Health"
+      "domain": "Physical Sciences",
+      "field": "Materials Science",
+      "id": "T10544",
+      "name": "Glass properties and applications",
+      "subfield": "Ceramics and Composites"
     },
     {
       "domain": "Physical Sciences",
@@ -11882,6 +11875,13 @@
       "id": "T10220",
       "name": "Machine Fault Diagnosis Techniques",
       "subfield": "Control and Systems Engineering"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T10327",
+      "name": "Adolescent Sexual and Reproductive Health",
+      "subfield": "Public Health, Environmental and Occupational Health"
     },
     {
       "domain": "Physical Sciences",
@@ -11912,13 +11912,6 @@
       "subfield": "Surgery"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T11531",
-      "name": "Healthcare Systems and Reforms",
-      "subfield": "Public Health, Environmental and Occupational Health"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T12289",
@@ -11931,6 +11924,13 @@
       "id": "T10655",
       "name": "GNSS positioning and interference",
       "subfield": "Aerospace Engineering"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T11531",
+      "name": "Healthcare Systems and Reforms",
+      "subfield": "Public Health, Environmental and Occupational Health"
     },
     {
       "domain": "Physical Sciences",
@@ -12017,11 +12017,25 @@
       "subfield": "Spectroscopy"
     },
     {
+      "domain": "Physical Sciences",
+      "field": "Mathematics",
+      "id": "T11166",
+      "name": "Analytic Number Theory Research",
+      "subfield": "Algebra and Number Theory"
+    },
+    {
       "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T12327",
       "name": "Various Chemistry Research Topics",
       "subfield": "Education"
+    },
+    {
+      "domain": "Physical Sciences",
+      "field": "Mathematics",
+      "id": "T13806",
+      "name": "Mathematical and Computational Methods",
+      "subfield": "Modeling and Simulation"
     },
     {
       "domain": "Social Sciences",
@@ -12038,18 +12052,18 @@
       "subfield": "Marketing"
     },
     {
-      "domain": "Life Sciences",
-      "field": "Biochemistry, Genetics and Molecular Biology",
-      "id": "T10441",
-      "name": "Muscle Physiology and Disorders",
-      "subfield": "Molecular Biology"
-    },
-    {
       "domain": "Physical Sciences",
       "field": "Engineering",
       "id": "T10161",
       "name": "Rock Mechanics and Modeling",
       "subfield": "Mechanics of Materials"
+    },
+    {
+      "domain": "Life Sciences",
+      "field": "Biochemistry, Genetics and Molecular Biology",
+      "id": "T10441",
+      "name": "Muscle Physiology and Disorders",
+      "subfield": "Molecular Biology"
     },
     {
       "domain": "Social Sciences",
@@ -12078,13 +12092,6 @@
       "id": "T11617",
       "name": "Enzyme Production and Characterization",
       "subfield": "Biotechnology"
-    },
-    {
-      "domain": "Physical Sciences",
-      "field": "Mathematics",
-      "id": "T13806",
-      "name": "Mathematical and Computational Methods",
-      "subfield": "Modeling and Simulation"
     },
     {
       "domain": "Social Sciences",
@@ -12116,6 +12123,13 @@
     },
     {
       "domain": "Social Sciences",
+      "field": "Economics, Econometrics and Finance",
+      "id": "T10393",
+      "name": "Economic Growth and Productivity",
+      "subfield": "Economics and Econometrics"
+    },
+    {
+      "domain": "Social Sciences",
       "field": "Psychology",
       "id": "T10853",
       "name": "Anxiety, Depression, Psychometrics, Treatment, Cognitive Processes",
@@ -12127,20 +12141,6 @@
       "id": "T11746",
       "name": "Inorganic and Organometallic Chemistry",
       "subfield": "Inorganic Chemistry"
-    },
-    {
-      "domain": "Social Sciences",
-      "field": "Economics, Econometrics and Finance",
-      "id": "T10393",
-      "name": "Economic Growth and Productivity",
-      "subfield": "Economics and Econometrics"
-    },
-    {
-      "domain": "Physical Sciences",
-      "field": "Mathematics",
-      "id": "T11166",
-      "name": "Analytic Number Theory Research",
-      "subfield": "Algebra and Number Theory"
     },
     {
       "domain": "Physical Sciences",
@@ -12171,18 +12171,18 @@
       "subfield": "Electronic, Optical and Magnetic Materials"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T10881",
-      "name": "Blood Coagulation and Thrombosis Mechanisms",
-      "subfield": "Hematology"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Arts and Humanities",
       "id": "T12974",
       "name": "Modernist Literature and Criticism",
       "subfield": "Literature and Literary Theory"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T10881",
+      "name": "Blood Coagulation and Thrombosis Mechanisms",
+      "subfield": "Hematology"
     },
     {
       "domain": "Health Sciences",
@@ -12193,17 +12193,17 @@
     },
     {
       "domain": "Social Sciences",
-      "field": "Business, Management and Accounting",
-      "id": "T12121",
-      "name": "Cooperative Studies and Economics",
-      "subfield": "Strategy and Management"
-    },
-    {
-      "domain": "Social Sciences",
       "field": "Psychology",
       "id": "T13944",
       "name": "Psychiatric care and mental health services",
       "subfield": "Clinical Psychology"
+    },
+    {
+      "domain": "Social Sciences",
+      "field": "Business, Management and Accounting",
+      "id": "T12121",
+      "name": "Cooperative Studies and Economics",
+      "subfield": "Strategy and Management"
     },
     {
       "domain": "Physical Sciences",
@@ -12218,6 +12218,13 @@
       "id": "T10894",
       "name": "Groundwater flow and contamination studies",
       "subfield": "Environmental Engineering"
+    },
+    {
+      "domain": "Physical Sciences",
+      "field": "Mathematics",
+      "id": "T10541",
+      "name": "Nonlinear Differential Equations Analysis",
+      "subfield": "Applied Mathematics"
     },
     {
       "domain": "Health Sciences",
@@ -12257,16 +12264,23 @@
     {
       "domain": "Health Sciences",
       "field": "Medicine",
+      "id": "T10630",
+      "name": "Orthopedic Surgery and Rehabilitation",
+      "subfield": "Surgery"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
       "id": "T10452",
       "name": "Iron Metabolism and Disorders",
       "subfield": "Hematology"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T10630",
-      "name": "Orthopedic Surgery and Rehabilitation",
-      "subfield": "Surgery"
+      "domain": "Physical Sciences",
+      "field": "Environmental Science",
+      "id": "T10659",
+      "name": "Marine animal studies overview",
+      "subfield": "Ecology"
     },
     {
       "domain": "Social Sciences",
@@ -12277,10 +12291,10 @@
     },
     {
       "domain": "Physical Sciences",
-      "field": "Environmental Science",
-      "id": "T10659",
-      "name": "Marine animal studies overview",
-      "subfield": "Ecology"
+      "field": "Mathematics",
+      "id": "T10948",
+      "name": "Advanced Combinatorial Mathematics",
+      "subfield": "Discrete Mathematics and Combinatorics"
     },
     {
       "domain": "Physical Sciences",
@@ -12295,13 +12309,6 @@
       "id": "T13590",
       "name": "Oral History, Memory, Narrative Analysis",
       "subfield": "History"
-    },
-    {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T14134",
-      "name": "Classical Anatomy and Histology",
-      "subfield": "Anatomy"
     },
     {
       "domain": "Physical Sciences",
@@ -12319,6 +12326,20 @@
     },
     {
       "domain": "Social Sciences",
+      "field": "Economics, Econometrics and Finance",
+      "id": "T10067",
+      "name": "Stochastic processes and financial applications",
+      "subfield": "Finance"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T14134",
+      "name": "Classical Anatomy and Histology",
+      "subfield": "Anatomy"
+    },
+    {
+      "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T10809",
       "name": "Occupational Health and Safety Research",
@@ -12332,25 +12353,11 @@
       "subfield": "Tourism, Leisure and Hospitality Management"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Mathematics",
-      "id": "T10541",
-      "name": "Nonlinear Differential Equations Analysis",
-      "subfield": "Applied Mathematics"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T10421",
       "name": "Pleistocene-Era Hominins and Archaeology",
       "subfield": "Anthropology"
-    },
-    {
-      "domain": "Social Sciences",
-      "field": "Economics, Econometrics and Finance",
-      "id": "T10067",
-      "name": "Stochastic processes and financial applications",
-      "subfield": "Finance"
     },
     {
       "domain": "Life Sciences",
@@ -12365,13 +12372,6 @@
       "id": "T10969",
       "name": "Water resources management and optimization",
       "subfield": "Water Science and Technology"
-    },
-    {
-      "domain": "Physical Sciences",
-      "field": "Mathematics",
-      "id": "T10948",
-      "name": "Advanced Combinatorial Mathematics",
-      "subfield": "Discrete Mathematics and Combinatorics"
     },
     {
       "domain": "Social Sciences",
@@ -12430,6 +12430,13 @@
       "subfield": "Political Science and International Relations"
     },
     {
+      "domain": "Physical Sciences",
+      "field": "Mathematics",
+      "id": "T11151",
+      "name": "Advanced Topology and Set Theory",
+      "subfield": "Geometry and Topology"
+    },
+    {
       "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T10318",
@@ -12444,18 +12451,18 @@
       "subfield": "Nuclear and High Energy Physics"
     },
     {
-      "domain": "Life Sciences",
-      "field": "Immunology and Microbiology",
-      "id": "T10506",
-      "name": "Aquaculture disease management and microbiota",
-      "subfield": "Immunology"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T11838",
       "name": "Crime, Illicit Activities, and Governance",
       "subfield": "Sociology and Political Science"
+    },
+    {
+      "domain": "Life Sciences",
+      "field": "Immunology and Microbiology",
+      "id": "T10506",
+      "name": "Aquaculture disease management and microbiota",
+      "subfield": "Immunology"
     },
     {
       "domain": "Physical Sciences",
@@ -12470,6 +12477,13 @@
       "id": "T10097",
       "name": "Luminescence Properties of Advanced Materials",
       "subfield": "Materials Chemistry"
+    },
+    {
+      "domain": "Physical Sciences",
+      "field": "Physics and Astronomy",
+      "id": "T10622",
+      "name": "Quantum Mechanics and Applications",
+      "subfield": "Atomic and Molecular Physics, and Optics"
     },
     {
       "domain": "Health Sciences",
@@ -12514,13 +12528,6 @@
       "subfield": "Forestry"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Physics and Astronomy",
-      "id": "T10622",
-      "name": "Quantum Mechanics and Applications",
-      "subfield": "Atomic and Molecular Physics, and Optics"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T13557",
@@ -12529,17 +12536,17 @@
     },
     {
       "domain": "Social Sciences",
-      "field": "Social Sciences",
-      "id": "T12687",
-      "name": "Public Administration in Developing Nations",
-      "subfield": "Political Science and International Relations"
-    },
-    {
-      "domain": "Social Sciences",
       "field": "Economics, Econometrics and Finance",
       "id": "T11257",
       "name": "Taxation and Compliance Studies",
       "subfield": "Economics and Econometrics"
+    },
+    {
+      "domain": "Social Sciences",
+      "field": "Social Sciences",
+      "id": "T12687",
+      "name": "Public Administration in Developing Nations",
+      "subfield": "Political Science and International Relations"
     },
     {
       "domain": "Life Sciences",
@@ -12550,17 +12557,17 @@
     },
     {
       "domain": "Social Sciences",
-      "field": "Social Sciences",
-      "id": "T12070",
-      "name": "Writing and Handwriting Education",
-      "subfield": "Education"
-    },
-    {
-      "domain": "Social Sciences",
       "field": "Arts and Humanities",
       "id": "T13831",
       "name": "Archaeological and Geological Studies",
       "subfield": "Archeology (arts and humanities)"
+    },
+    {
+      "domain": "Social Sciences",
+      "field": "Social Sciences",
+      "id": "T12070",
+      "name": "Writing and Handwriting Education",
+      "subfield": "Education"
     },
     {
       "domain": "Physical Sciences",
@@ -12585,13 +12592,6 @@
     },
     {
       "domain": "Physical Sciences",
-      "field": "Mathematics",
-      "id": "T11151",
-      "name": "Advanced Topology and Set Theory",
-      "subfield": "Geometry and Topology"
-    },
-    {
-      "domain": "Physical Sciences",
       "field": "Earth and Planetary Sciences",
       "id": "T11740",
       "name": "Geochemistry and Elemental Analysis",
@@ -12612,18 +12612,18 @@
       "subfield": "Organic Chemistry"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T10746",
-      "name": "Platelet Disorders and Treatments",
-      "subfield": "Hematology"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Arts and Humanities",
       "id": "T12440",
       "name": "Karl Barth and Christian Theology",
       "subfield": "Philosophy"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T10746",
+      "name": "Platelet Disorders and Treatments",
+      "subfield": "Hematology"
     },
     {
       "domain": "Physical Sciences",
@@ -12654,18 +12654,18 @@
       "subfield": "Electrical and Electronic Engineering"
     },
     {
-      "domain": "Life Sciences",
-      "field": "Neuroscience",
-      "id": "T10814",
-      "name": "Neuropeptides and Animal Physiology",
-      "subfield": "Cellular and Molecular Neuroscience"
-    },
-    {
       "domain": "Physical Sciences",
       "field": "Environmental Science",
       "id": "T10790",
       "name": "Heavy Metal Exposure and Toxicity",
       "subfield": "Health, Toxicology and Mutagenesis"
+    },
+    {
+      "domain": "Life Sciences",
+      "field": "Neuroscience",
+      "id": "T10814",
+      "name": "Neuropeptides and Animal Physiology",
+      "subfield": "Cellular and Molecular Neuroscience"
     },
     {
       "domain": "Physical Sciences",
@@ -12696,6 +12696,13 @@
       "subfield": "Economics and Econometrics"
     },
     {
+      "domain": "Physical Sciences",
+      "field": "Computer Science",
+      "id": "T10286",
+      "name": "Information Retrieval and Search Behavior",
+      "subfield": "Information Systems"
+    },
+    {
       "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T12374",
@@ -12704,10 +12711,10 @@
     },
     {
       "domain": "Physical Sciences",
-      "field": "Computer Science",
-      "id": "T10286",
-      "name": "Information Retrieval and Search Behavior",
-      "subfield": "Information Systems"
+      "field": "Physics and Astronomy",
+      "id": "T10248",
+      "name": "Nonlinear Waves and Solitons",
+      "subfield": "Statistical and Nonlinear Physics"
     },
     {
       "domain": "Physical Sciences",
@@ -12715,6 +12722,13 @@
       "id": "T10424",
       "name": "Electric Power System Optimization",
       "subfield": "Electrical and Electronic Engineering"
+    },
+    {
+      "domain": "Social Sciences",
+      "field": "Business, Management and Accounting",
+      "id": "T12779",
+      "name": "Public Procurement and Policy",
+      "subfield": "Strategy and Management"
     },
     {
       "domain": "Life Sciences",
@@ -12725,17 +12739,17 @@
     },
     {
       "domain": "Social Sciences",
-      "field": "Business, Management and Accounting",
-      "id": "T12779",
-      "name": "Public Procurement and Policy",
-      "subfield": "Strategy and Management"
-    },
-    {
-      "domain": "Social Sciences",
       "field": "Psychology",
       "id": "T10242",
       "name": "Posttraumatic Stress Disorder Research",
       "subfield": "Clinical Psychology"
+    },
+    {
+      "domain": "Physical Sciences",
+      "field": "Engineering",
+      "id": "T10046",
+      "name": "Stability and Control of Uncertain Systems",
+      "subfield": "Control and Systems Engineering"
     },
     {
       "domain": "Health Sciences",
@@ -12752,13 +12766,6 @@
       "subfield": "Astronomy and Astrophysics"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Chemistry",
-      "id": "T10973",
-      "name": "Radioactive element chemistry and processing",
-      "subfield": "Inorganic Chemistry"
-    },
-    {
       "domain": "Health Sciences",
       "field": "Medicine",
       "id": "T10458",
@@ -12767,10 +12774,10 @@
     },
     {
       "domain": "Physical Sciences",
-      "field": "Physics and Astronomy",
-      "id": "T10248",
-      "name": "Nonlinear Waves and Solitons",
-      "subfield": "Statistical and Nonlinear Physics"
+      "field": "Chemistry",
+      "id": "T10973",
+      "name": "Radioactive element chemistry and processing",
+      "subfield": "Inorganic Chemistry"
     },
     {
       "domain": "Physical Sciences",
@@ -12778,6 +12785,13 @@
       "id": "T10203",
       "name": "Recommender Systems and Techniques",
       "subfield": "Information Systems"
+    },
+    {
+      "domain": "Physical Sciences",
+      "field": "Computer Science",
+      "id": "T10689",
+      "name": "Remote-Sensing Image Classification",
+      "subfield": "Computer Vision and Pattern Recognition"
     },
     {
       "domain": "Social Sciences",
@@ -12794,20 +12808,6 @@
       "subfield": "Molecular Biology"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Computer Science",
-      "id": "T10689",
-      "name": "Remote-Sensing Image Classification",
-      "subfield": "Computer Vision and Pattern Recognition"
-    },
-    {
-      "domain": "Physical Sciences",
-      "field": "Engineering",
-      "id": "T10046",
-      "name": "Stability and Control of Uncertain Systems",
-      "subfield": "Control and Systems Engineering"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T13103",
@@ -12822,18 +12822,18 @@
       "subfield": "Cognitive Neuroscience"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Chemistry",
-      "id": "T10835",
-      "name": "Carbohydrate Chemistry and Synthesis",
-      "subfield": "Organic Chemistry"
-    },
-    {
       "domain": "Health Sciences",
       "field": "Medicine",
       "id": "T10027",
       "name": "Diabetes, Cardiovascular Risks, and Lipoproteins",
       "subfield": "Endocrinology, Diabetes and Metabolism"
+    },
+    {
+      "domain": "Physical Sciences",
+      "field": "Chemistry",
+      "id": "T10835",
+      "name": "Carbohydrate Chemistry and Synthesis",
+      "subfield": "Organic Chemistry"
     },
     {
       "domain": "Health Sciences",
@@ -12886,6 +12886,13 @@
     },
     {
       "domain": "Physical Sciences",
+      "field": "Mathematics",
+      "id": "T11191",
+      "name": "Mathematical functions and polynomials",
+      "subfield": "Applied Mathematics"
+    },
+    {
+      "domain": "Physical Sciences",
       "field": "Physics and Astronomy",
       "id": "T11692",
       "name": "Noise Effects and Management",
@@ -12920,18 +12927,18 @@
       "subfield": "Otorhinolaryngology"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T10668",
-      "name": "Endometrial and Cervical Cancer Treatments",
-      "subfield": "Obstetrics and Gynecology"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Arts and Humanities",
       "id": "T11137",
       "name": "Historical Philosophy and Science",
       "subfield": "History and Philosophy of Science"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T10668",
+      "name": "Endometrial and Cervical Cancer Treatments",
+      "subfield": "Obstetrics and Gynecology"
     },
     {
       "domain": "Social Sciences",
@@ -12984,6 +12991,13 @@
     },
     {
       "domain": "Physical Sciences",
+      "field": "Mathematics",
+      "id": "T12589",
+      "name": "Differential Equations and Boundary Problems",
+      "subfield": "Applied Mathematics"
+    },
+    {
+      "domain": "Physical Sciences",
       "field": "Computer Science",
       "id": "T10638",
       "name": "Optical measurement and interference techniques",
@@ -12995,6 +13009,13 @@
       "id": "T13271",
       "name": "Ukrainian Legal and Forensic Studies",
       "subfield": "Law"
+    },
+    {
+      "domain": "Physical Sciences",
+      "field": "Computer Science",
+      "id": "T10720",
+      "name": "Complexity and Algorithms in Graphs",
+      "subfield": "Computational Theory and Mathematics"
     },
     {
       "domain": "Physical Sciences",
@@ -13018,13 +13039,6 @@
       "subfield": "Endocrine and Autonomic Systems"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Computer Science",
-      "id": "T10720",
-      "name": "Complexity and Algorithms in Graphs",
-      "subfield": "Computational Theory and Mathematics"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Arts and Humanities",
       "id": "T14081",
@@ -13046,20 +13060,6 @@
       "subfield": "Electrical and Electronic Engineering"
     },
     {
-      "domain": "Life Sciences",
-      "field": "Agricultural and Biological Sciences",
-      "id": "T10702",
-      "name": "Insect and Arachnid Ecology and Behavior",
-      "subfield": "Insect Science"
-    },
-    {
-      "domain": "Physical Sciences",
-      "field": "Mathematics",
-      "id": "T11191",
-      "name": "Mathematical functions and polynomials",
-      "subfield": "Applied Mathematics"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Psychology",
       "id": "T10475",
@@ -13068,10 +13068,10 @@
     },
     {
       "domain": "Life Sciences",
-      "field": "Biochemistry, Genetics and Molecular Biology",
-      "id": "T10123",
-      "name": "DNA Repair Mechanisms",
-      "subfield": "Molecular Biology"
+      "field": "Agricultural and Biological Sciences",
+      "id": "T10702",
+      "name": "Insect and Arachnid Ecology and Behavior",
+      "subfield": "Insect Science"
     },
     {
       "domain": "Life Sciences",
@@ -13079,6 +13079,13 @@
       "id": "T10184",
       "name": "Plant Molecular Biology Research",
       "subfield": "Plant Science"
+    },
+    {
+      "domain": "Life Sciences",
+      "field": "Biochemistry, Genetics and Molecular Biology",
+      "id": "T10123",
+      "name": "DNA Repair Mechanisms",
+      "subfield": "Molecular Biology"
     },
     {
       "domain": "Health Sciences",
@@ -13102,6 +13109,13 @@
       "subfield": "Organic Chemistry"
     },
     {
+      "domain": "Physical Sciences",
+      "field": "Computer Science",
+      "id": "T11010",
+      "name": "Logic, Reasoning, and Knowledge",
+      "subfield": "Artificial Intelligence"
+    },
+    {
       "domain": "Health Sciences",
       "field": "Health Professions",
       "id": "T13986",
@@ -13116,6 +13130,13 @@
       "subfield": "Pharmaceutical Science"
     },
     {
+      "domain": "Physical Sciences",
+      "field": "Computer Science",
+      "id": "T10237",
+      "name": "Cryptography and Data Security",
+      "subfield": "Computer Networks and Communications"
+    },
+    {
       "domain": "Health Sciences",
       "field": "Medicine",
       "id": "T10793",
@@ -13123,18 +13144,18 @@
       "subfield": "Endocrinology, Diabetes and Metabolism"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Engineering",
-      "id": "T10232",
-      "name": "Optical Network Technologies",
-      "subfield": "Electrical and Electronic Engineering"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T11147",
       "name": "Misinformation and Its Impacts",
       "subfield": "Sociology and Political Science"
+    },
+    {
+      "domain": "Physical Sciences",
+      "field": "Engineering",
+      "id": "T10232",
+      "name": "Optical Network Technologies",
+      "subfield": "Electrical and Electronic Engineering"
     },
     {
       "domain": "Social Sciences",
@@ -13158,32 +13179,11 @@
       "subfield": "Public Health, Environmental and Occupational Health"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Computer Science",
-      "id": "T10237",
-      "name": "Cryptography and Data Security",
-      "subfield": "Computer Networks and Communications"
-    },
-    {
       "domain": "Life Sciences",
       "field": "Agricultural and Biological Sciences",
       "id": "T14399",
       "name": "Invertebrate Taxonomy and Ecology",
       "subfield": "Ecology, Evolution, Behavior and Systematics"
-    },
-    {
-      "domain": "Physical Sciences",
-      "field": "Mathematics",
-      "id": "T12589",
-      "name": "Differential Equations and Boundary Problems",
-      "subfield": "Applied Mathematics"
-    },
-    {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T10877",
-      "name": "Allergic Rhinitis and Sensitization",
-      "subfield": "Immunology and Allergy"
     },
     {
       "domain": "Physical Sciences",
@@ -13193,11 +13193,11 @@
       "subfield": "Computer Vision and Pattern Recognition"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Computer Science",
-      "id": "T11010",
-      "name": "Logic, Reasoning, and Knowledge",
-      "subfield": "Artificial Intelligence"
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T10877",
+      "name": "Allergic Rhinitis and Sensitization",
+      "subfield": "Immunology and Allergy"
     },
     {
       "domain": "Physical Sciences",
@@ -13242,6 +13242,13 @@
       "subfield": "Signal Processing"
     },
     {
+      "domain": "Physical Sciences",
+      "field": "Mathematics",
+      "id": "T13080",
+      "name": "Advanced Differential Geometry Research",
+      "subfield": "Geometry and Topology"
+    },
+    {
       "domain": "Life Sciences",
       "field": "Immunology and Microbiology",
       "id": "T10171",
@@ -13263,6 +13270,13 @@
       "subfield": "Law"
     },
     {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T10272",
+      "name": "Mental Health Treatment and Access",
+      "subfield": "Psychiatry and Mental health"
+    },
+    {
       "domain": "Life Sciences",
       "field": "Immunology and Microbiology",
       "id": "T10695",
@@ -13270,11 +13284,11 @@
       "subfield": "Parasitology"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T10272",
-      "name": "Mental Health Treatment and Access",
-      "subfield": "Psychiatry and Mental health"
+      "domain": "Physical Sciences",
+      "field": "Computer Science",
+      "id": "T10080",
+      "name": "Energy Efficient Wireless Sensor Networks",
+      "subfield": "Computer Networks and Communications"
     },
     {
       "domain": "Physical Sciences",
@@ -13284,11 +13298,11 @@
       "subfield": "Waste Management and Disposal"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Computer Science",
-      "id": "T10080",
-      "name": "Energy Efficient Wireless Sensor Networks",
-      "subfield": "Computer Networks and Communications"
+      "domain": "Social Sciences",
+      "field": "Business, Management and Accounting",
+      "id": "T10539",
+      "name": "Sustainable Supply Chain Management",
+      "subfield": "Strategy and Management"
     },
     {
       "domain": "Social Sciences",
@@ -13303,13 +13317,6 @@
       "id": "T10680",
       "name": "Wind Energy Research and Development",
       "subfield": "Renewable Energy, Sustainability and the Environment"
-    },
-    {
-      "domain": "Social Sciences",
-      "field": "Business, Management and Accounting",
-      "id": "T10539",
-      "name": "Sustainable Supply Chain Management",
-      "subfield": "Strategy and Management"
     },
     {
       "domain": "Health Sciences",
@@ -13397,13 +13404,6 @@
     },
     {
       "domain": "Physical Sciences",
-      "field": "Mathematics",
-      "id": "T13080",
-      "name": "Advanced Differential Geometry Research",
-      "subfield": "Geometry and Topology"
-    },
-    {
-      "domain": "Physical Sciences",
       "field": "Environmental Science",
       "id": "T12883",
       "name": "Sustainable Development and Green Economy",
@@ -13431,13 +13431,6 @@
       "subfield": "Cancer Research"
     },
     {
-      "domain": "Life Sciences",
-      "field": "Biochemistry, Genetics and Molecular Biology",
-      "id": "T11178",
-      "name": "Receptor Mechanisms and Signaling",
-      "subfield": "Molecular Biology"
-    },
-    {
       "domain": "Health Sciences",
       "field": "Medicine",
       "id": "T10195",
@@ -13450,6 +13443,13 @@
       "id": "T10449",
       "name": "Renal cell carcinoma treatment",
       "subfield": "Oncology"
+    },
+    {
+      "domain": "Life Sciences",
+      "field": "Biochemistry, Genetics and Molecular Biology",
+      "id": "T11178",
+      "name": "Receptor Mechanisms and Signaling",
+      "subfield": "Molecular Biology"
     },
     {
       "domain": "Life Sciences",
@@ -13466,18 +13466,18 @@
       "subfield": "Mechanical Engineering"
     },
     {
-      "domain": "Life Sciences",
-      "field": "Immunology and Microbiology",
-      "id": "T11016",
-      "name": "Monoclonal and Polyclonal Antibodies Research",
-      "subfield": "Immunology"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T12658",
       "name": "Language and Culture",
       "subfield": "Linguistics and Language"
+    },
+    {
+      "domain": "Life Sciences",
+      "field": "Immunology and Microbiology",
+      "id": "T11016",
+      "name": "Monoclonal and Polyclonal Antibodies Research",
+      "subfield": "Immunology"
     },
     {
       "domain": "Health Sciences",
@@ -13501,13 +13501,6 @@
       "subfield": "Pollution"
     },
     {
-      "domain": "Life Sciences",
-      "field": "Agricultural and Biological Sciences",
-      "id": "T12361",
-      "name": "Study of Mite Species",
-      "subfield": "Ecology, Evolution, Behavior and Systematics"
-    },
-    {
       "domain": "Health Sciences",
       "field": "Medicine",
       "id": "T10979",
@@ -13515,18 +13508,18 @@
       "subfield": "Epidemiology"
     },
     {
-      "domain": "Life Sciences",
-      "field": "Biochemistry, Genetics and Molecular Biology",
-      "id": "T10756",
-      "name": "Estrogen and related hormone effects",
-      "subfield": "Endocrinology"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T13084",
       "name": "Education during COVID-19 pandemic",
       "subfield": "Education"
+    },
+    {
+      "domain": "Life Sciences",
+      "field": "Biochemistry, Genetics and Molecular Biology",
+      "id": "T10756",
+      "name": "Estrogen and related hormone effects",
+      "subfield": "Endocrinology"
     },
     {
       "domain": "Physical Sciences",
@@ -13541,6 +13534,13 @@
       "id": "T11040",
       "name": "Personality Traits and Psychology",
       "subfield": "Clinical Psychology"
+    },
+    {
+      "domain": "Life Sciences",
+      "field": "Agricultural and Biological Sciences",
+      "id": "T12361",
+      "name": "Study of Mite Species",
+      "subfield": "Ecology, Evolution, Behavior and Systematics"
     },
     {
       "domain": "Physical Sciences",
@@ -13578,18 +13578,18 @@
       "subfield": "Sociology and Political Science"
     },
     {
-      "domain": "Life Sciences",
-      "field": "Biochemistry, Genetics and Molecular Biology",
-      "id": "T10432",
-      "name": "DNA and Nucleic Acid Chemistry",
-      "subfield": "Molecular Biology"
-    },
-    {
       "domain": "Physical Sciences",
       "field": "Engineering",
       "id": "T11236",
       "name": "Control Systems and Identification",
       "subfield": "Control and Systems Engineering"
+    },
+    {
+      "domain": "Life Sciences",
+      "field": "Biochemistry, Genetics and Molecular Biology",
+      "id": "T10432",
+      "name": "DNA and Nucleic Acid Chemistry",
+      "subfield": "Molecular Biology"
     },
     {
       "domain": "Health Sciences",
@@ -13627,18 +13627,18 @@
       "subfield": "Civil and Structural Engineering"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Engineering",
-      "id": "T13093",
-      "name": "Electric Power Systems and Control",
-      "subfield": "Electrical and Electronic Engineering"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T12040",
       "name": "International Arbitration and Investment Law",
       "subfield": "Law"
+    },
+    {
+      "domain": "Physical Sciences",
+      "field": "Engineering",
+      "id": "T13093",
+      "name": "Electric Power Systems and Control",
+      "subfield": "Electrical and Electronic Engineering"
     },
     {
       "domain": "Life Sciences",
@@ -13649,17 +13649,17 @@
     },
     {
       "domain": "Social Sciences",
-      "field": "Psychology",
-      "id": "T10214",
-      "name": "Psychotherapy Techniques and Applications",
-      "subfield": "Clinical Psychology"
-    },
-    {
-      "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T14332",
       "name": "European Linguistics and Anthropology",
       "subfield": "Anthropology"
+    },
+    {
+      "domain": "Social Sciences",
+      "field": "Psychology",
+      "id": "T10214",
+      "name": "Psychotherapy Techniques and Applications",
+      "subfield": "Clinical Psychology"
     },
     {
       "domain": "Social Sciences",
@@ -13690,18 +13690,18 @@
       "subfield": "Literature and Literary Theory"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T10654",
-      "name": "Pneumonia and Respiratory Infections",
-      "subfield": "Epidemiology"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Economics, Econometrics and Finance",
       "id": "T12825",
       "name": "Defense, Military, and Policy Studies",
       "subfield": "Economics and Econometrics"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T10654",
+      "name": "Pneumonia and Respiratory Infections",
+      "subfield": "Epidemiology"
     },
     {
       "domain": "Physical Sciences",
@@ -13746,11 +13746,11 @@
       "subfield": "Environmental Engineering"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Chemistry",
-      "id": "T11129",
-      "name": "Photochemistry and Electron Transfer Studies",
-      "subfield": "Physical and Theoretical Chemistry"
+      "domain": "Health Sciences",
+      "field": "Health Professions",
+      "id": "T11396",
+      "name": "Artificial Intelligence in Healthcare",
+      "subfield": "Health Information Management"
     },
     {
       "domain": "Social Sciences",
@@ -13760,11 +13760,11 @@
       "subfield": "Literature and Literary Theory"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Health Professions",
-      "id": "T11396",
-      "name": "Artificial Intelligence in Healthcare",
-      "subfield": "Health Information Management"
+      "domain": "Physical Sciences",
+      "field": "Chemistry",
+      "id": "T11129",
+      "name": "Photochemistry and Electron Transfer Studies",
+      "subfield": "Physical and Theoretical Chemistry"
     },
     {
       "domain": "Health Sciences",
@@ -13781,11 +13781,11 @@
       "subfield": "Surgery"
     },
     {
-      "domain": "Social Sciences",
-      "field": "Social Sciences",
-      "id": "T10907",
-      "name": "International Student and Expatriate Challenges",
-      "subfield": "Communication"
+      "domain": "Physical Sciences",
+      "field": "Engineering",
+      "id": "T13261",
+      "name": "Elasticity and Wave Propagation",
+      "subfield": "Mechanics of Materials"
     },
     {
       "domain": "Physical Sciences",
@@ -13795,11 +13795,11 @@
       "subfield": "Statistical and Nonlinear Physics"
     },
     {
-      "domain": "Life Sciences",
-      "field": "Agricultural and Biological Sciences",
-      "id": "T13102",
-      "name": "Soil and Environmental Studies",
-      "subfield": "Soil Science"
+      "domain": "Social Sciences",
+      "field": "Social Sciences",
+      "id": "T10907",
+      "name": "International Student and Expatriate Challenges",
+      "subfield": "Communication"
     },
     {
       "domain": "Social Sciences",
@@ -13811,16 +13811,23 @@
     {
       "domain": "Life Sciences",
       "field": "Agricultural and Biological Sciences",
+      "id": "T13102",
+      "name": "Soil and Environmental Studies",
+      "subfield": "Soil Science"
+    },
+    {
+      "domain": "Life Sciences",
+      "field": "Agricultural and Biological Sciences",
       "id": "T13478",
       "name": "Agricultural Extension and Farmer Empowerment",
       "subfield": "General Agricultural and Biological Sciences"
     },
     {
-      "domain": "Social Sciences",
-      "field": "Arts and Humanities",
-      "id": "T12130",
-      "name": "Contemporary Literature and Criticism",
-      "subfield": "Literature and Literary Theory"
+      "domain": "Physical Sciences",
+      "field": "Mathematics",
+      "id": "T11545",
+      "name": "Advanced Banach Space Theory",
+      "subfield": "Mathematical Physics"
     },
     {
       "domain": "Social Sciences",
@@ -13830,11 +13837,11 @@
       "subfield": "Education"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Engineering",
-      "id": "T13261",
-      "name": "Elasticity and Wave Propagation",
-      "subfield": "Mechanics of Materials"
+      "domain": "Social Sciences",
+      "field": "Arts and Humanities",
+      "id": "T12130",
+      "name": "Contemporary Literature and Criticism",
+      "subfield": "Literature and Literary Theory"
     },
     {
       "domain": "Social Sciences",
@@ -13872,11 +13879,11 @@
       "subfield": "Pathology and Forensic Medicine"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T10645",
-      "name": "Cardiac Arrest and Resuscitation",
-      "subfield": "Emergency Medicine"
+      "domain": "Physical Sciences",
+      "field": "Computer Science",
+      "id": "T10664",
+      "name": "Sentiment Analysis and Opinion Mining",
+      "subfield": "Artificial Intelligence"
     },
     {
       "domain": "Physical Sciences",
@@ -13886,11 +13893,11 @@
       "subfield": "Fluid Flow and Transfer Processes"
     },
     {
-      "domain": "Physical Sciences",
-      "field": "Computer Science",
-      "id": "T10664",
-      "name": "Sentiment Analysis and Opinion Mining",
-      "subfield": "Artificial Intelligence"
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T10645",
+      "name": "Cardiac Arrest and Resuscitation",
+      "subfield": "Emergency Medicine"
     },
     {
       "domain": "Physical Sciences",
@@ -13915,17 +13922,17 @@
     },
     {
       "domain": "Physical Sciences",
-      "field": "Energy",
-      "id": "T13856",
-      "name": "Advanced Power Generation Technologies",
-      "subfield": "Energy Engineering and Power Technology"
-    },
-    {
-      "domain": "Physical Sciences",
       "field": "Engineering",
       "id": "T10615",
       "name": "Granular flow and fluidized beds",
       "subfield": "Computational Mechanics"
+    },
+    {
+      "domain": "Physical Sciences",
+      "field": "Energy",
+      "id": "T13856",
+      "name": "Advanced Power Generation Technologies",
+      "subfield": "Energy Engineering and Power Technology"
     },
     {
       "domain": "Social Sciences",
@@ -13947,13 +13954,6 @@
       "id": "T10926",
       "name": "Peripheral Artery Disease Management",
       "subfield": "Surgery"
-    },
-    {
-      "domain": "Physical Sciences",
-      "field": "Mathematics",
-      "id": "T11545",
-      "name": "Advanced Banach Space Theory",
-      "subfield": "Mathematical Physics"
     },
     {
       "domain": "Health Sciences",
@@ -13984,18 +13984,18 @@
       "subfield": "Hardware and Architecture"
     },
     {
-      "domain": "Life Sciences",
-      "field": "Immunology and Microbiology",
-      "id": "T11074",
-      "name": "Helminth infection and control",
-      "subfield": "Parasitology"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Psychology",
       "id": "T11079",
       "name": "Creativity in Education and Neuroscience",
       "subfield": "Experimental and Cognitive Psychology"
+    },
+    {
+      "domain": "Life Sciences",
+      "field": "Immunology and Microbiology",
+      "id": "T11074",
+      "name": "Helminth infection and control",
+      "subfield": "Parasitology"
     },
     {
       "domain": "Physical Sciences",
@@ -14054,6 +14054,13 @@
       "subfield": "Education"
     },
     {
+      "domain": "Social Sciences",
+      "field": "Psychology",
+      "id": "T11285",
+      "name": "Hearing Impairment and Communication",
+      "subfield": "Developmental and Educational Psychology"
+    },
+    {
       "domain": "Physical Sciences",
       "field": "Energy",
       "id": "T12271",
@@ -14062,24 +14069,10 @@
     },
     {
       "domain": "Social Sciences",
-      "field": "Psychology",
-      "id": "T11285",
-      "name": "Hearing Impairment and Communication",
-      "subfield": "Developmental and Educational Psychology"
-    },
-    {
-      "domain": "Social Sciences",
       "field": "Arts and Humanities",
       "id": "T13641",
       "name": "Historical Studies and Socio-cultural Analysis",
       "subfield": "History and Philosophy of Science"
-    },
-    {
-      "domain": "Social Sciences",
-      "field": "Social Sciences",
-      "id": "T11047",
-      "name": "Gender Diversity and Inequality",
-      "subfield": "Gender Studies"
     },
     {
       "domain": "Physical Sciences",
@@ -14090,17 +14083,24 @@
     },
     {
       "domain": "Social Sciences",
+      "field": "Social Sciences",
+      "id": "T11047",
+      "name": "Gender Diversity and Inequality",
+      "subfield": "Gender Studies"
+    },
+    {
+      "domain": "Social Sciences",
       "field": "Economics, Econometrics and Finance",
       "id": "T11599",
       "name": "Aviation Industry Analysis and Trends",
       "subfield": "General Economics, Econometrics and Finance"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T10516",
-      "name": "Parathyroid Disorders and Treatments",
-      "subfield": "Nephrology"
+      "domain": "Physical Sciences",
+      "field": "Mathematics",
+      "id": "T11022",
+      "name": "Spectral Theory in Mathematical Physics",
+      "subfield": "Mathematical Physics"
     },
     {
       "domain": "Life Sciences",
@@ -14108,6 +14108,13 @@
       "id": "T10542",
       "name": "Vestibular and auditory disorders",
       "subfield": "Neurology"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T10516",
+      "name": "Parathyroid Disorders and Treatments",
+      "subfield": "Nephrology"
     },
     {
       "domain": "Social Sciences",
@@ -14124,6 +14131,13 @@
       "subfield": "Occupational Therapy"
     },
     {
+      "domain": "Physical Sciences",
+      "field": "Physics and Astronomy",
+      "id": "T11216",
+      "name": "Radiation Detection and Scintillator Technologies",
+      "subfield": "Radiation"
+    },
+    {
       "domain": "Health Sciences",
       "field": "Medicine",
       "id": "T11084",
@@ -14132,17 +14146,17 @@
     },
     {
       "domain": "Physical Sciences",
-      "field": "Physics and Astronomy",
-      "id": "T11216",
-      "name": "Radiation Detection and Scintillator Technologies",
-      "subfield": "Radiation"
-    },
-    {
-      "domain": "Physical Sciences",
       "field": "Engineering",
       "id": "T10247",
       "name": "Perovskite Materials and Applications",
       "subfield": "Electrical and Electronic Engineering"
+    },
+    {
+      "domain": "Physical Sciences",
+      "field": "Engineering",
+      "id": "T13951",
+      "name": "Fluid Mechanics Fundamentals and Applications",
+      "subfield": "Computational Mechanics"
     },
     {
       "domain": "Life Sciences",
@@ -14157,13 +14171,6 @@
       "id": "T10805",
       "name": "Vehicle Dynamics and Control Systems",
       "subfield": "Automotive Engineering"
-    },
-    {
-      "domain": "Physical Sciences",
-      "field": "Engineering",
-      "id": "T13951",
-      "name": "Fluid Mechanics Fundamentals and Applications",
-      "subfield": "Computational Mechanics"
     },
     {
       "domain": "Life Sciences",
@@ -14192,13 +14199,6 @@
       "id": "T10011",
       "name": "Literature: history, themes, analysis",
       "subfield": "Literature and Literary Theory"
-    },
-    {
-      "domain": "Physical Sciences",
-      "field": "Mathematics",
-      "id": "T11022",
-      "name": "Spectral Theory in Mathematical Physics",
-      "subfield": "Mathematical Physics"
     },
     {
       "domain": "Health Sciences",
@@ -14264,18 +14264,18 @@
       "subfield": "Mechanical Engineering"
     },
     {
-      "domain": "Health Sciences",
-      "field": "Medicine",
-      "id": "T11467",
-      "name": "Trauma and Emergency Care Studies",
-      "subfield": "Emergency Medicine"
-    },
-    {
       "domain": "Social Sciences",
       "field": "Social Sciences",
       "id": "T14516",
       "name": "English Language Learning and Teaching",
       "subfield": "Education"
+    },
+    {
+      "domain": "Health Sciences",
+      "field": "Medicine",
+      "id": "T11467",
+      "name": "Trauma and Emergency Care Studies",
+      "subfield": "Emergency Medicine"
     }
   ]
 }
