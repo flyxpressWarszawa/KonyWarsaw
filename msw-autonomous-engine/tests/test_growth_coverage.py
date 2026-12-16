@@ -89,10 +89,10 @@ class Coverage(unittest.TestCase):
                 req = saved["request"]
                 self.assertEqual(req["mask"],768)
                 self.assertEqual(req["seed"],[256,0,8])
-                book, report = release.build(saved["current"],req,[-1,768,256])
-                self.assertEqual(report["after"],[768,0,8])
+                book, report = release.build(saved["current"],req,[-1,768,512])
+                self.assertEqual(report["after"],[256,0,8])
                 self.assertEqual(release.verify(book)[768],[0])
-                self.assertEqual(release.verify(book)[256],[])
+                self.assertEqual(release.verify(book)[256],[0])
                 self.assertEqual(growth.read_json(base/"latest.json"),plan)
                 self.assertNotIn("lead:",stream.getvalue()+json.dumps(saved))
                 client.stopped=True
@@ -157,3 +157,4 @@ class TransientCoverage(unittest.TestCase):
             growth.diagnostic_window(result,T+900)
         with self.assertRaises(ValueError):
             growth.diagnostic_window(dict(result,plans=[{}]),T)
+
