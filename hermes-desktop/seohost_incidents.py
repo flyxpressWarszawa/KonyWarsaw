@@ -350,6 +350,105 @@ async def run(secret,repair=False):
                 except Exception:results[name]={'state':'network_or_invalid_response'}
             return results
 
+        async def backup_browse_stage(raw,interface):
+            # Fixed recovery scope. Never restore an account, database or live
+            # executable directly from an archive of unverified cleanliness.
+            from aiohttp import FormData
+            prefix='/CMD_PLUGINS/backup_manager/'
+            report={'state':'preflight','domains':{}}
+            try:
+                opts=interface.get('snapshot',[])
+                if len(opts)!=1 or opts[0].get('label')!='2026-12-06 00:50' or opts[0].get('value')!='4':
+                    raise Blocked('snapshot_identity_changed')
+                urls=set(re.findall(r'\bapiUrl\s*[:=]\s*["\x27]([^"\x27]+)["\x27]',raw))
+                urls={u if u.startswith(prefix) else prefix+u for u in urls
+                      if re.fullmatch(r'(?:/CMD_PLUGINS/backup_manager/)?[A-Za-z0-9_./-]{1,140}',u) and '..' not in u}
+                if len(urls)!=1:raise Blocked('api_url_not_unambiguous')
+                url=HOST+next(iter(urls))
+                async def api(action,**params):
+                    async with da.get(url,params={'action':action,**params},allow_redirects=False) as r:
+                        if r.status!=200:raise Blocked('backup_api_http_'+str(r.status))
+                        obj=json.loads(await bounded(r))
+                        if not isinstance(obj,dict) or obj.get('status')!='success':raise Blocked('backup_api_not_success')
+                        return obj
+                async def listing(path):
+                    obj=await api('get_files',backup='4',path=path)
+                    if str(obj.get('current_path','')).strip('/')!=path.strip('/'):raise Blocked('backup_path_mismatch')
+                    rows=obj.get('files')
+                    if not isinstance(rows,list) or len(rows)>5000:raise Blocked('backup_listing_unverified')
+                    entries={}
+                    for row in rows:
+                        if not isinstance(row,dict):raise Blocked('backup_entry_unverified')
+                        n=row.get('name')
+                        if not isinstance(n,str) or not n or '/' in n or n in entries:raise Blocked('backup_entry_unverified')
+                        entries[n]=row
+                    return entries
+                report['api_path']=next(iter(urls))
+                roots=await listing('')
+                report['root_has_domains']='domains' in roots
+                if 'domains' not in roots:raise Blocked('backup_domains_missing')
+                domains=await listing('domains')
+                for domain in DOMAINS:
+                    out={'present':domain in domains}
+                    report['domains'][domain]=out
+                    if domain not in domains:continue
+                    try:
+                        base='domains/'+domain
+                        if 'public_html' not in await listing(base):raise Blocked('backup_webroot_missing')
+                        rows=await listing(base+'/public_html')
+                        core=('wp-admin','wp-includes','wp-content','wp-config.php','wp-load.php','wp-blog-header.php','index.php')
+                        out['core_entries']={n:n in rows for n in core}
+                        out['entry_count']=len(rows)
+                        if domain!=DOMAINS[1] or not repair:continue
+                        # First prove the restore route on one non-public file.
+                        # The UI's own validation requires a full target file path.
+                        if not all(n in rows for n in core):raise Blocked('backup_core_incomplete')
+                        name='wp-blog-header.php'
+                        source=base+'/public_html/'+name
+                        marker=PRIVATE+'/cooling-snapshot4-stage-20261216'
+                        target=marker+'/'+name
+                        if name in await list_names(base+'/public_html'):raise Blocked('live_file_no_longer_missing')
+                        # Verify the exact restore job type from the observed UI assets.
+                        jobtypes=set()
+                        for asset in ('backup-modals-core.js','backup-modals-dialogs.js','backup-modals-actions.js'):
+                            async with da.get(HOST+prefix+'images/js/'+asset,allow_redirects=False) as r:
+                                if r.status!=200:continue
+                                code=(await bounded(r)).decode('utf-8','replace')
+                            jobtypes.update(re.findall(r'\.addJob\(\s*["\x27](restore(?:_file|_files)?)["\x27]\s*,',code))
+                        out['restore_job_types']=sorted(jobtypes)
+                        if len(jobtypes)!=1:raise Blocked('restore_job_type_unverified')
+                        await check_dir(PRIVATE)
+                        if marker.rsplit('/',1)[1] in await list_names(PRIVATE):
+                            out['stage_state']='existing_marker_no_retry'
+                            try:out['staged_file_verified']=await stat(target)=='file'
+                            except Blocked:out['staged_file_verified']=False
+                            continue
+                        await post('mkdir',{'path':marker})
+                        await check_dir(marker)
+                        if await list_names(marker):raise Blocked('staging_not_empty')
+                        # No retry after an uncertain POST. The persistent marker
+                        # intentionally prevents duplicate jobs across restarts.
+                        form=FormData(default_to_multipart=True)
+                        for k,v in {'action':'add_job','job_type':next(iter(jobtypes)),
+                                    'backup_number':'4','source_path':source,'target_path':target}.items():
+                            form.add_field(k,v)
+                        out['stage_state']='submission_uncertain_no_retry'
+                        async with da.post(url,data=form,allow_redirects=False) as r:
+                            out['stage_http']=r.status
+                            if r.status!=200:raise Blocked('stage_http_'+str(r.status))
+                            obj=json.loads(await bounded(r))
+                        if obj.get('status')!='success':raise Blocked('stage_not_accepted')
+                        out['stage_state']='accepted_private_file_restore'
+                        jobid=obj.get('job_id',obj.get('id'))
+                        if isinstance(jobid,(str,int)) and re.fullmatch(r'[A-Za-z0-9_-]{1,100}',str(jobid)):
+                            out['job_id']=str(jobid)
+                    except Blocked as e:out['reason']=str(e)
+                    except Exception:out['reason']='network_or_invalid_response'
+                report['state']='backup_paths_checked'
+            except Blocked as e:report['state']=str(e)
+            except Exception:report['state']='network_or_invalid_response'
+            return report
+
         async def backup_manager_probe():
             # Owner-supplied H105 Backup Manager URL. GET only, no session export,
             # no execution of plugin-supplied code and no guessed restore calls.
@@ -367,6 +466,7 @@ async def run(secret,repair=False):
                         if label=='plugin' and r.status==200 and report[label]['backup_manager_marker'] and not report[label]['auth_denied']:
                             report[label]['interface']=backup_interface(raw)
                             report[label]['contract']=await backup_contract()
+                            report[label]['recovery']=await backup_browse_stage(raw,report[label]['interface'])
                 except Blocked as e:report[label]={'state':str(e)}
                 except Exception:report[label]={'state':'network_or_invalid_response'}
             return report
