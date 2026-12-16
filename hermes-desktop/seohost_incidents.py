@@ -228,9 +228,56 @@ async def run(secret,repair=False):
             except Blocked as e:return {'state':str(e)}
             except Exception:return {'state':'network_or_invalid_response'}
 
+        async def h105_recovery_layout(domain):
+            # Previous host incident renamed WordPress directories. Only inventory
+            # matching names; never activate quarantined files or arbitrary PHP.
+            root='domains/'+domain+'/public_html'
+            report={'renamed_core':{},'matching_backups':[],'htaccess_rules':{}}
+            try:
+                names=await list_names(root)
+                for base in ('wp-admin','wp-includes','wp-content','wp-config.php','wp-load.php','wp-blog-header.php'):
+                    candidates=sorted(n for n in names if re.fullmatch(re.escape(base)+r'[-_.][A-Za-z0-9_-]{1,48}',n))
+                    report['renamed_core'][base]={'original_present':base in names,'candidates':candidates[:12]}
+                report['core_quarantine_candidates']=sum(len(v['candidates']) for v in report['renamed_core'].values())
+            except Blocked as e:report['root_error']=str(e)
+            try:
+                # The actual matching paths may be nested below domain/backups,
+                # rather than named top-level archives.
+                for folder in ('backups','domains/'+domain):
+                    names=await list_names(folder)
+                    for n in sorted(names):
+                        if not re.fullmatch(r'[A-Za-z0-9._-]{1,180}',n) or n in ('.','..'):continue
+                        if folder=='backups' and domain not in n:continue
+                        if folder!='backups' and not re.search(r'backup|archive|old|restore',n,re.I):continue
+                        try:
+                            kind=await stat(folder+'/'+n)
+                            report['matching_backups'].append({'path':folder+'/'+n,'type':kind})
+                        except Blocked:continue
+            except Blocked as e:report['backup_error']=str(e)
+            try:
+                path=root+'/.htaccess'
+                await check_dir(root)
+                if await stat(path)!='file':raise Blocked('htaccess_unverified')
+                async with da.get(HOST+'/api/filemanager/download',params={'path':path},allow_redirects=False) as r:
+                    if r.status!=200:raise Blocked('download_http_'+str(r.status))
+                    raw=(await bounded(r)).decode('utf-8','replace')
+                # Only rule classes, not raw directives or secret-bearing contents.
+                rules=[l.strip() for l in raw.splitlines() if l.strip() and not l.lstrip().startswith('#')]
+                report['htaccess_rules']={'directive_count':len(rules),
+                    'deny_all':bool(re.search(r'(?im)^\s*(?:Require\s+all\s+denied|Deny\s+from\s+all)\b',raw)),
+                    'filesmatch':bool(re.search(r'(?im)^\s*<FilesMatch\b',raw)),
+                    'php_filter':bool(re.search(r'(?im)^\s*<FilesMatch[^\n]*(?:php|phtml|phar)',raw)),
+                    'maintenance_503':bool(re.search(r'(?im)^\s*RewriteRule[^\n]*\bR=503\b',raw)),
+                    'handler':bool(re.search(r'(?im)^\s*(?:SetHandler|AddHandler|RemoveHandler)\b',raw)),
+                    'wp_rewrite':bool(re.search(r'(?im)^\s*RewriteRule\s+\.\s+/index\.php',raw))}
+            except Blocked as e:report['htaccess_rules']={'state':str(e)}
+            except Exception:report['htaccess_rules']={'state':'unverified'}
+            return report
+
         async def detailed(domain):
             root='domains/'+domain+'/public_html'
             report={'paths':{},'http':{},'local_logs':{},'config_flags':{}}
+            report['h105_recovery_layout']=await h105_recovery_layout(domain)
             report['backup_inventory']=await backup_inventory(domain)
             report['index_diagnosis']=await index_diagnosis(domain)
             report['server_log_categories']=await log_categories(domain)
