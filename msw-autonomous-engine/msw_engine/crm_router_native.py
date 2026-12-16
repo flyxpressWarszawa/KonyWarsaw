@@ -359,6 +359,15 @@ def loop(pid, birth):
                 value = hold(time.time())
                 digest = save(STATE / "latest.json", value)
                 print("MSW_CRM_ROUTER PLAN " + json.dumps({**summary(value), "receiptSha256": digest, "readbackVerified": True}, sort_keys=True), flush=True)
+            # Bound learning separately. Failure must not replace the real CRM plan.
+            if process_start(pid) == birth and os.getenv("MSW_GROWTH_DISABLED", "0") == "0":
+                try:
+                    growth = ENTRY.with_name("growth_cycle.py")
+                    require(growth.is_file() and growth.resolve() == growth)
+                    subprocess.run([sys.executable, "-I", "-B", "-u", str(growth)],
+                                   stdin=subprocess.DEVNULL, timeout=330, check=False)
+                except Exception as exc:
+                    print("MSW_GROWTH_V1 HOLD " + type(exc).__name__, flush=True)
             while process_start(pid) == birth and time.monotonic() - start < PERIOD:
                 time.sleep(min(5, max(0, PERIOD - (time.monotonic() - start))))
     finally:
