@@ -79,6 +79,15 @@ class AtlasWorkerResultTests(unittest.TestCase):
                 0,
             )
 
+    def test_graph_rejects_source_echo_around_valid_proof(self):
+        with self.assertRaisesRegex(ValueError,"graph"):
+            worker.inspect_result(
+                "agentiker-scout",
+                "print('flowchart LR')\nflowchart LR\nalpha --> beta",
+                [("alpha","beta")],
+                1,
+            )
+
     def test_graph_rejects_edge_name_fragment(self):
         with self.assertRaisesRegex(ValueError,"graph"):
             worker.inspect_result(
