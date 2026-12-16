@@ -207,12 +207,14 @@ def reconcile(state, publisher, permitted):
 
 
 def diagnostic_window(plan, now):
-    """Only a verified coverage exception can drive independent infrastructure tests."""
+    """Only a verified coverage or read exception can drive infrastructure tests."""
     ensure(plan["advisoryOnly"] is True and plan["actionsExecuted"] is False
            and 0 <= now - plan["at"] < crm.PERIOD, "stale")
     if plan["state"] == "ready" and plan["expiresAt"] > now:
         return False, plan["expiresAt"]
-    ensure(plan == dict(crm.hold(plan["at"]), diagnostic="count_mismatch"), "unusable")
+    reason = plan.get("diagnostic")
+    ensure(reason in ("count_mismatch", "read_unavailable")
+           and plan == dict(crm.hold(plan["at"]), diagnostic=reason), "unusable")
     return True, plan["at"] + crm.PERIOD
 
 
