@@ -274,6 +274,24 @@ async def run(secret,repair=False):
             except Exception:report['htaccess_rules']={'state':'unverified'}
             return report
 
+        async def backup_manager_probe():
+            # Owner-supplied H105 Backup Manager URL. GET only, no session export,
+            # no execution of plugin-supplied code and no guessed restore calls.
+            report={}
+            for label,path in (('plugin','/CMD_PLUGINS/backup_manager/'),
+                               ('evolution','/evo/plugin?src=%2FCMD_PLUGINS%2Fbackup_manager%2F')):
+                try:
+                    async with da.get(HOST+path,allow_redirects=False) as r:
+                        raw=(await bounded(r)).decode('utf-8','replace')
+                        low=raw.lower()
+                        report[label]={'http':r.status,'login_page':bool(re.search(r'name=["\x27](?:password|username)["\x27]',low)),
+                            'backup_manager_marker':any(x in low for x in ('backup_manager','backup manager','menedżer kopii zapasowych')),
+                            'date_candidates':sorted(set(re.findall(r'2026-(?:10|11|12)-[0-3][0-9](?:[ T][0-2][0-9]:[0-5][0-9])?',raw)))[:30],
+                            'auth_denied':any(x in low for x in ('access denied','not authorized','not permitted','invalid login key','permission denied'))}
+                except Blocked as e:report[label]={'state':str(e)}
+                except Exception:report[label]={'state':'network_or_invalid_response'}
+            return report
+
         async def detailed(domain):
             root='domains/'+domain+'/public_html'
             report={'paths':{},'http':{},'local_logs':{},'config_flags':{}}
@@ -347,6 +365,7 @@ async def run(secret,repair=False):
                         'auto_prepend':bool(re.search(r'(?m)^\s*auto_prepend_file\s*=',raw))}
                 except Exception:report['config_flags'][label]={'read':False}
             return report
+        result['h105_backup_manager']=await backup_manager_probe()
         for domain in DOMAINS:
             out={'state':'diagnostic','write_verified':False}
             result[domain]=out
