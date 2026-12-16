@@ -89,9 +89,225 @@ async def run(secret,repair=False):
                 if r.status!=200:return r.status,False
                 data=await r.content.read(32768)
                 return r.status,len(data)>1000 and b'<html' in data.lower() and b'critical error' not in data.lower()
+        async def list_names(path):
+            await check_dir(path)
+            names=set();offset=0;total=None
+            for _ in range(50):
+                async with da.get(HOST+'/api/filemanager/list',params={'path':path,'limit':'100','offset':str(offset)},allow_redirects=False) as r:
+                    if r.status!=200:raise Blocked('list_http_'+str(r.status))
+                    data=json.loads(await bounded(r))
+                rows=data.get('files')
+                count=data.get('filesTotal')
+                if data.get('canonicalPath','').strip('/')!=path or type(count) is not int or count<0 or count>5000 or data.get('filesMatched')!=count or not isinstance(rows,list) or len(rows)>100:
+                    raise Blocked('listing_unverified')
+                if total is None:total=count
+                if count!=total:raise Blocked('listing_changed')
+                for row in rows:
+                    n=row.get('name')
+                    if not isinstance(n,str) or not n or '/' in n or n in names:raise Blocked('listing_unverified')
+                    names.add(n)
+                offset+=len(rows)
+                if offset==total:return names
+                if not rows or offset>total:raise Blocked('listing_incomplete')
+            raise Blocked('listing_limit')
+
+        async def try_htaccess(domain,out):
+            # One reversible isolation attempt only, for the confirmed HTTP-500
+            # incident. Move the original outside public_html and always restore
+            # unless both direct PHP and homepage are healthy AND no redirect or
+            # access-control rule is lost (we restore even on improvement here).
+            root='domains/'+domain+'/public_html'
+            live=root+'/.htaccess'
+            lock=PRIVATE+'/'+domain+'--htaccess-20261216'
+            backup=lock+'/.htaccess'
+            receipt={'state':'preflight','write_verified':False}
+            out['htaccess_trial']=receipt
+            moved=False
+            try:
+                await check_dir(root)
+                if await stat(live)!='file':raise Blocked('htaccess_unverified')
+                if (await http(domain))[0]!=500:raise Blocked('http_changed')
+                await check_dir('private')
+                private_names=await list_names('private')
+                if 'msw-hermes-repair' not in private_names:
+                    await post('mkdir',{'path':PRIVATE})
+                await check_dir(PRIVATE)
+                if lock.rsplit('/',1)[1] in await list_names(PRIVATE):
+                    receipt['state']='previous_attempt_requires_review';return
+                receipt['state']='uncertain_requires_reconciliation'
+                await post('mkdir',{'path':lock})
+                await check_dir(lock)
+                if '.htaccess' in await list_names(lock):raise Blocked('backup_occupied')
+                if (await http(domain))[0]!=500:raise Blocked('http_changed')
+                # No temporary removal of access restrictions: only trial a
+                # standard WP rewrite-only file, with no custom directives.
+                async with da.get(HOST+'/api/filemanager/download',params={'path':live},allow_redirects=False) as r:
+                    if r.status!=200:raise Blocked('download_http_'+str(r.status))
+                    raw=await bounded(r)
+                text=raw.decode('utf-8','strict')
+                standard={'<IfModule mod_rewrite.c>','</IfModule>','RewriteEngine On','RewriteBase /',
+                    'RewriteRule ^index\\.php$ - [L]','RewriteCond %{REQUEST_FILENAME} !-f',
+                    'RewriteCond %{REQUEST_FILENAME} !-d','RewriteRule . /index.php [L]',
+                    'RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]'}
+                if any(line.strip() not in standard for line in text.splitlines() if line.strip() and not line.lstrip().startswith('#')):
+                    receipt['state']='custom_rules_preserved';return
+                await post('move',{'source':live,'destination':backup,'overwrite':False})
+                moved=True
+                if '.htaccess' in await list_names(root) or await stat(backup)!='file':raise Blocked('move_readback')
+                receipt['write_verified']=True
+                receipt['http_without_htaccess'],receipt['html_without_htaccess']=await http(domain)
+            except Blocked as e:
+                receipt['reason']=str(e)
+            except Exception:
+                receipt['reason']='network_or_invalid_response'
+            finally:
+                if moved:
+                    try:
+                        if '.htaccess' in await list_names(root):raise Blocked('rollback_occupied')
+                        await post('move',{'source':backup,'destination':live,'overwrite':False})
+                        if await stat(live)!='file' or '.htaccess' in await list_names(lock):raise Blocked('rollback_readback')
+                        receipt['state']='original_restored'
+                        receipt['http_restored']=(await http(domain))[0]
+                    except Exception:receipt['state']='rollback_uncertain_requires_review'
+                elif receipt['state']=='preflight':receipt['state']='preflight_failed'
+
         async def detailed(domain):
             root='domains/'+domain+'/public_html'
             report={'paths':{},'http':{},'local_logs':{},'config_flags':{}}
+            for label,path in (('root',root),('domain','domains/'+domain),('home_backups','backups')):
+                try:
+                    names=await list_names(path)
+                    report.setdefault('inventory',{})[label]={'count':len(names),
+                        'wp_core_entries':sorted(names.intersection({'wp-admin','wp-includes','wp-content','wp-config.php','wp-load.php','index.php'})),
+                        'backup_candidates':sum(bool(re.search(r'backup|archive|snapshot|\.tar(?:\.gz)?$|\.zip
+            # Metadata only: never download wp-config.php or return file contents.
+            for label,path in (
+                ('domain','domains/'+domain),('public_html',root),
+                ('private_html','domains/'+domain+'/private_html'),
+                ('index.php',root+'/index.php'),('wp-config.php',root+'/wp-config.php'),
+                ('wp-load.php',root+'/wp-load.php'),('wp-includes',root+'/wp-includes'),
+                ('wp-admin',root+'/wp-admin'),('wp-content',root+'/wp-content'),
+                ('plugins',root+'/wp-content/plugins'),('.htaccess',root+'/.htaccess'),
+                ('.user.ini',root+'/.user.ini'),('php.ini',root+'/php.ini')):
+                try:report['paths'][label]=await stat(path) or 'not_confirmed'
+                except Blocked as e:report['paths'][label]=str(e)
+                except Exception:report['paths'][label]='network_or_invalid_response'
+            for label,path in (
+                ('home','/'),('index','/index.php'),('login','/wp-login.php'),
+                ('rest','/wp-json/'),('static','/wp-includes/js/jquery/jquery.min.js'),
+                ('robots','/robots.txt')):
+                try:
+                    async with public.get('https://'+domain+path,allow_redirects=False,
+                                          headers={'Cache-Control':'no-cache'}) as r:
+                        raw=await r.content.read(16384)
+                        lower=raw.lower()
+                        report['http'][label]={'status':r.status,'bytes_sampled':len(raw),
+                            'database_error':b'error establishing a database connection' in lower,
+                            'critical_error':b'critical error' in lower,
+                            'resource_error':any(x in lower for x in (b'resource limit',b'no space left',b'disk quota',b'allowed memory size'))}
+                except Exception:report['http'][label]={'status':None}
+            # Read only fixed diagnostic files, after verifying the exact parent;
+            # keep all raw text in process memory, never print or return it.
+            for label,path in (
+                ('root_error',root+'/error_log'),
+                ('wp_debug',root+'/wp-content/debug.log')):
+                try:
+                    await check_dir(path.rsplit('/',1)[0])
+                    if await stat(path)!='file':
+                        report['local_logs'][label]={'state':'not_confirmed'};continue
+                    async with da.get(HOST+'/api/filemanager/download',params={'path':path},
+                                      allow_redirects=False) as r:
+                        if r.status!=200:raise Blocked('download_http_'+str(r.status))
+                        raw=(await bounded(r)).decode('utf-8','replace')
+                    low=raw.lower()
+                    report['local_logs'][label]={'state':'read','fatal_count':len(re.findall(r'php fatal error|php parse error',low)),
+                        'resource_error':any(x in low for x in ('allowed memory size','no space left','disk quota','maximum execution time')),
+                        'database_error':any(x in low for x in ('error establishing a database connection','mysqli_sql_exception','access denied for user')),
+                        'permission_error':'permission denied' in low}
+                except Blocked as e:report['local_logs'][label]={'state':str(e)}
+                except Exception:report['local_logs'][label]={'state':'network_or_invalid_response'}
+            for label,path in (('htaccess',root+'/.htaccess'),('user_ini',root+'/.user.ini'),('php_ini',root+'/php.ini')):
+                try:
+                    await check_dir(root)
+                    if await stat(path)!='file':continue
+                    async with da.get(HOST+'/api/filemanager/download',params={'path':path},allow_redirects=False) as r:
+                        if r.status!=200:raise Blocked('download_http_'+str(r.status))
+                        raw=(await bounded(r)).decode('utf-8','replace').lower()
+                    report['config_flags'][label]={'read':True,'php_value':bool(re.search(r'(?m)^\s*php_(?:value|flag)\s',raw)),
+                        'handler_directive':bool(re.search(r'(?m)^\s*(?:addhandler|sethandler)\s',raw)),
+                        'auto_prepend':bool(re.search(r'(?m)^\s*auto_prepend_file\s*=',raw))}
+                except Exception:report['config_flags'][label]={'read':False}
+            return report
+        for domain in DOMAINS:
+            out={'state':'diagnostic','write_verified':False}
+            result[domain]=out
+            try:
+                root='domains/'+domain+'/public_html'
+                try:await check_dir(root+'/wp-content/plugins');out['wordpress_directory']=True
+                except Blocked as e:out['wordpress_directory']=False;out['directory_reason']=str(e)
+                try:before=await log(domain)
+                except Blocked as e:
+                    out['http_before']=(await http(domain))[0]
+                    out['state']='log_unavailable';out['reason']=str(e);out['details']=await detailed(domain);continue
+                out['http_before']=(await http(domain))[0]
+                if out['http_before']!=500:out['state']='no_http_500';continue
+                await asyncio.sleep(1)
+                after=await log(domain)
+                evidence=classify(domain,before,after);out.update(evidence)
+                if evidence.get('reason')!='fresh_plugin_fatal' or not out['wordpress_directory']:
+                    out['details']=await detailed(domain)
+                if not repair or evidence.get('reason')!='fresh_plugin_fatal' or not out['wordpress_directory']:
+                    out['state']='diagnosed_no_plugin_mutation'
+                    if repair and out.get('details',{}).get('paths',{}).get('.htaccess')=='file':
+                        await try_htaccess(domain,out)
+                    continue
+                plugin=evidence['plugin']
+                live=root+'/wp-content/plugins/'+plugin
+                await check_dir(live)
+                await check_dir('private')
+                if await stat(PRIVATE) is None:await post('mkdir',{'path':PRIVATE})
+                await check_dir(PRIVATE)
+                # Persistent marker prevents automatic replay after restarts, including uncertainty.
+                lock=PRIVATE+'/'+domain+'--20261216'
+                if await stat(lock) is not None:out['state']='previous_attempt_requires_review';continue
+                backup=lock+'/'+plugin
+                out['state']='write_uncertain_requires_review'
+                await post('mkdir',{'path':lock})
+                await check_dir(lock)
+                if await stat(backup) is not None:raise Blocked('backup_occupied')
+                if (await http(domain))[0]!=500:out['state']='http_changed_no_move';continue
+                await post('move',{'source':live,'destination':backup,'overwrite':False})
+                if await stat(live) is not None or await stat(backup)!='dir':raise Blocked('move_readback')
+                out['write_verified']=True
+                out['http_after'],html=await http(domain)
+                if out['http_after']==200 and html:
+                    out['state']='quarantined_http_restored_content_unverified';continue
+                # No improvement: restore the exact original directory; never overwrite.
+                if await stat(live) is not None:raise Blocked('rollback_occupied')
+                await post('move',{'source':backup,'destination':live,'overwrite':False})
+                if await stat(live)!='dir' or await stat(backup) is not None:raise Blocked('rollback_readback')
+                out['state']='rolled_back_no_improvement'
+            except Blocked as e:
+                if out['state']!='write_uncertain_requires_review':out['state']='blocked'
+                out['reason']=str(e)
+            except Exception:
+                if out['state']!='write_uncertain_requires_review':out['state']='blocked'
+                out['reason']='network_or_invalid_response'
+    return result
+
+def self_test():
+    d=DOMAINS[0]
+    line='PHP Fatal error: Uncaught Error in /home/srv130988/domains/'+d+'/public_html/wp-content/plugins/msw-portal-combo/a.php on line 21'
+    assert classify(d,'',line)=={'reason':'fresh_plugin_fatal','plugin':'msw-portal-combo'}
+    assert classify(d,line,line)['reason']=='no_new_fatal'
+    assert classify(d,'',line.replace('Uncaught Error','Allowed memory size'))['reason']=='resource_error'
+    assert classify(d,'',line.replace(d,DOMAINS[1]))['reason']=='other_php_fatal'
+    assert classify(d,'',line.replace('msw-portal-combo','jetpack'))['reason']=='other_php_fatal'
+    print('SEOHOST fresh fatal evidence tests OK')
+if __name__=='__main__':self_test()
+,n,re.I)) for n in names)}
+                except Blocked as e:report.setdefault('inventory',{})[label]={'state':str(e)}
+                except Exception:report.setdefault('inventory',{})[label]={'state':'network_or_invalid_response'}
             # Metadata only: never download wp-config.php or return file contents.
             for label,path in (
                 ('domain','domains/'+domain),('public_html',root),
