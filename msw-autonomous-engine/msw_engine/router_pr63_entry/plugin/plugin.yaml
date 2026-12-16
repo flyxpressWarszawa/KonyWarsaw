@@ -1,0 +1,5 @@
+name: msw-router-pr63-entry
+version: '1.0.0'
+description: "Local opt-in MSW planning router; returns reviewed candidates only, no execution or inference."
+provides_hooks:
+  - pre_llm_call
