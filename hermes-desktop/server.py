@@ -108,6 +108,70 @@ async def seohost_inventory():
     except Exception:
         return {'verified':False,'reason':'probe_failed'}
 
+# Fixed, bounded file-manager calls; no arbitrary URL, file content or shell.
+REPAIR_PATH='private/msw-hermes-repair'
+REPAIR_DOMAINS=('serwis-ups.com.pl','serwisurzadzenchlodniczych.pl')
+REPAIR_RECEIPT={'state':'not_run','write_verified':False}
+REPAIR_PREPARE=os.environ.pop('MSW_SEOHOST_REPAIR_PREPARE','')=='20261216'
+async def seohost_prepare_repair():
+    from aiohttp import BasicAuth
+    if not DIRECTADMIN_KEY:
+        return {'state':'not_configured','write_verified':False}
+    async def getstat(client,path):
+        async with client.get('https://h105.seohost.pl:2222/api/filemanager/stat',
+                              params={'path':path},allow_redirects=False) as r:
+            if r.status==404:return None
+            if r.status!=200:raise ValueError('stat_http_'+str(r.status))
+            raw=bytearray()
+            async for chunk in r.content.iter_chunked(8192):
+                raw.extend(chunk)
+                if len(raw)>262144:raise ValueError('oversize')
+            data=json.loads(raw)
+            info=data.get('info',{})
+            if data.get('canonicalPath','').strip('/')!=path or info.get('name')!=path.rsplit('/',1)[-1] or info.get('symlink') is not False or info.get('type')!='dir':
+                raise ValueError('unverified_directory')
+            return True
+    result={'state':'preflight','write_verified':False,'directories':{}}
+    attempted=False
+    try:
+        inventory=await seohost_inventory()
+        if not inventory.get('verified') or not inventory.get('ups_present') or not inventory.get('cooling_present'):
+            return {'state':'inventory_unverified','write_verified':False}
+        async with ClientSession(timeout=ClientTimeout(total=10),trust_env=False,
+                                 auth=BasicAuth('srv130988',DIRECTADMIN_KEY)) as client:
+            for domain in REPAIR_DOMAINS:
+                try:
+                    for path in ('domains','domains/'+domain,'domains/'+domain+'/public_html','domains/'+domain+'/public_html/wp-content','domains/'+domain+'/public_html/wp-content/plugins'):
+                        if not await getstat(client,path):raise ValueError('missing_directory')
+                    result['directories'][domain]='verified'
+                except Exception:
+                    result['directories'][domain]='unverified'
+            if not all(x=='verified' for x in result['directories'].values()):
+                result['state']='site_preflight_failed'
+                return result
+            if not await getstat(client,'private'):
+                result['state']='private_parent_unverified'
+                return result
+            if await getstat(client,REPAIR_PATH):
+                result['state']='private_directory_exists_write_not_tested'
+                return result
+            attempted=True
+            async with client.post('https://h105.seohost.pl:2222/api/filemanager-actions/mkdir',
+                                   json={'path':REPAIR_PATH},allow_redirects=False) as r:
+                if r.status not in (200,201,204):raise ValueError('mkdir_failed')
+            if not await getstat(client,REPAIR_PATH):raise ValueError('readback_failed')
+            result.update(state='private_directory_created_readback',write_verified=True)
+            return result
+    except Exception:
+        result['state']='uncertain_requires_reconciliation' if attempted else 'preflight_failed'
+        return result
+
+async def run_seohost_prepare():
+    global REPAIR_RECEIPT
+    REPAIR_RECEIPT=await seohost_prepare_repair()
+    # Only fixed statuses and known domain names, never provider body or secret.
+    print('MSW-SEOHOST-PREPARE '+json.dumps(REPAIR_RECEIPT),flush=True)
+
 async def seohost_probe(request):
     # Bearer only, no browser cookie, no caller-selected destination or command.
     if len(SECRET)<32 or not hmac.compare_digest(request.headers.get('Authorization',''),'Bearer '+SECRET):
@@ -186,6 +250,7 @@ async def api(request):
         data={'tabs':[{k:t[k] for k in ('id','title','url')} for t in items]}
         if len(SECRET)>=32 and hmac.compare_digest(request.headers.get('Authorization',''),'Bearer '+SECRET):
             data['seohost']=await seohost_inventory()
+            data['seohost_repair']=REPAIR_RECEIPT
         return web.json_response(data)
     tab=next((x for x in items if x['id']==d.get('tab')),None)
     if action=='open':
@@ -390,6 +455,8 @@ async def startup(app, sample=None):
         page=next((p for p in pages if p.get('url')=='about:blank'),None)
         if page:
             await open_panel(page)
+            if sample is None and REPAIR_PREPARE:
+                app['seohost_prepare_task']=asyncio.create_task(run_seohost_prepare())
             return
         await asyncio.sleep(.35)
     await stop(PROCS)
@@ -397,6 +464,10 @@ async def startup(app, sample=None):
 
 async def cleanup(app):
     global LOCAL
+    task=app.get('seohost_prepare_task') if app is not None else None
+    if task is not None and not task.done():
+        task.cancel()
+        await asyncio.gather(task,return_exceptions=True)
     if LOCAL is not None:
         await LOCAL.cleanup()
         LOCAL=None
