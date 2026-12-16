@@ -321,6 +321,35 @@ async def run(secret,repair=False):
                     'scripts':[safe_id(x) for x in ui.scripts[:12]],
                     'browse_statements':lines}
 
+        async def backup_contract():
+            # Fixed first-party assets observed in the authenticated plugin page.
+            # Static analysis only; never execute downloaded JavaScript.
+            results={}
+            for name in ('backup-api.js','backup-navigation.js','backup-modals-actions.js','backup-restore-validation.js','backup-queue.js'):
+                try:
+                    async with da.get(HOST+'/CMD_PLUGINS/backup_manager/images/js/'+name,
+                                      allow_redirects=False) as r:
+                        if r.status!=200:raise Blocked('script_http_'+str(r.status))
+                        raw=(await bounded(r)).decode('utf-8','replace')
+                    if '<html' in raw[:500].lower():raise Blocked('not_script')
+                    lines=raw.splitlines()
+                    selected=set()
+                    pattern=r'fetch\s*\(|XMLHttpRequest|URLSearchParams|FormData|api(?:Request|Call|Post|Get)\s*\(|(?:action|method|backup_id|backupId|path|destination|target|overwrite)\s*[:=]|(?:async\s+)?function\s+\w*(?:list|browse|restore|queue|request|navigate)'
+                    for i,line in enumerate(lines):
+                        if re.search(pattern,line,re.I):
+                            selected.update(range(max(0,i-2),min(len(lines),i+5)))
+                    excerpts=[]
+                    for i in sorted(selected):
+                        line=lines[i].strip()
+                        if not line or len(line)>400 or re.search(r'password|secret|cookie|authorization|csrf|token',line,re.I):continue
+                        line=re.sub(r'["\x27][A-Za-z0-9_+/=-]{40,}["\x27]','"[redacted]"',line)
+                        excerpts.append(str(i+1)+': '+line)
+                        if len(excerpts)>=85:break
+                    results[name]={'line_count':len(lines),'contract_lines':excerpts}
+                except Blocked as e:results[name]={'state':str(e)}
+                except Exception:results[name]={'state':'network_or_invalid_response'}
+            return results
+
         async def backup_manager_probe():
             # Owner-supplied H105 Backup Manager URL. GET only, no session export,
             # no execution of plugin-supplied code and no guessed restore calls.
@@ -337,6 +366,7 @@ async def run(secret,repair=False):
                             'auth_denied':any(x in low for x in ('access denied','not authorized','not permitted','invalid login key','permission denied'))}
                         if label=='plugin' and r.status==200 and report[label]['backup_manager_marker'] and not report[label]['auth_denied']:
                             report[label]['interface']=backup_interface(raw)
+                            report[label]['contract']=await backup_contract()
                 except Blocked as e:report[label]={'state':str(e)}
                 except Exception:report[label]={'state':'network_or_invalid_response'}
             return report
