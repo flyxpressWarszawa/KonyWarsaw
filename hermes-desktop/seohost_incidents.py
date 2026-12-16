@@ -274,6 +274,53 @@ async def run(secret,repair=False):
             except Exception:report['htaccess_rules']={'state':'unverified'}
             return report
 
+        def backup_interface(raw):
+            # Inspect the authenticated UI contract, not arbitrary scripts or
+            # credentials. Only the exact 6 Dec snapshot and read-action metadata
+            # are returned, never cookies, tokens, full HTML or other file names.
+            class UI(HTMLParser):
+                def __init__(self):
+                    super().__init__(convert_charrefs=True)
+                    self.forms=[];self.fields=[];self.scripts=[];self.options=[]
+                    self.option=None;self.label=[]
+                def handle_starttag(self,tag,attrs):
+                    a=dict(attrs)
+                    if tag=='form':
+                        self.forms.append({'method':a.get('method','get'),'action':a.get('action','').split('?')[0]})
+                    elif tag in ('input','select','button'):
+                        self.fields.append({'tag':tag,'name':a.get('name',''),'id':a.get('id',''),'type':a.get('type','')})
+                    elif tag=='script' and a.get('src'):
+                        self.scripts.append(a['src'].split('?')[0])
+                    elif tag=='option':
+                        self.option=a.get('value','');self.label=[]
+                def handle_data(self,data):
+                    if self.option is not None:self.label.append(data)
+                def handle_endtag(self,tag):
+                    if tag=='option' and self.option is not None:
+                        name=' '.join(self.label).strip()
+                        if '2026-12-06' in name and re.fullmatch(r'[A-Za-z0-9._:/ -]{1,120}',self.option):
+                            self.options.append({'label':name[:80],'value':self.option})
+                        self.option=None
+            ui=UI();ui.feed(raw)
+            # Extract only short structural statements relevant to browsing.
+            # Do not echo arbitrary script contents, embedded credentials or
+            # restore payloads; redact long opaque strings even on read lines.
+            lines=[]
+            for line in raw.splitlines():
+                line=line.strip()
+                if len(line)>500 or not re.search(r'fetch\s*\(|URLSearchParams|ajax\s*\(|function\s+\w*(?:browse|list|load|navigate)|action\s*[:=]\s*["\x27]\w*(?:browse|list)',line,re.I):continue
+                if re.search(r'password|secret|token|cookie|authorization|restore|delete|download',line,re.I):continue
+                line=re.sub(r'["\x27][A-Za-z0-9_+/=-]{32,}["\x27]','"[redacted]"',line)
+                lines.append(line[:250])
+                if len(lines)>=24:break
+            def safe_id(x):
+                return x if isinstance(x,str) and re.fullmatch(r'[A-Za-z0-9_.:/-]{0,180}',x) else ''
+            return {'snapshot':ui.options[:3],
+                    'forms':[{k:safe_id(v) for k,v in x.items()} for x in ui.forms[:15]],
+                    'fields':[{k:safe_id(v) for k,v in x.items()} for x in ui.fields[:45]],
+                    'scripts':[safe_id(x) for x in ui.scripts[:12]],
+                    'browse_statements':lines}
+
         async def backup_manager_probe():
             # Owner-supplied H105 Backup Manager URL. GET only, no session export,
             # no execution of plugin-supplied code and no guessed restore calls.
@@ -288,6 +335,8 @@ async def run(secret,repair=False):
                             'backup_manager_marker':any(x in low for x in ('backup_manager','backup manager','menedżer kopii zapasowych')),
                             'date_candidates':sorted(set(re.findall(r'2026-(?:10|11|12)-[0-3][0-9](?:[ T][0-2][0-9]:[0-5][0-9])?',raw)))[:30],
                             'auth_denied':any(x in low for x in ('access denied','not authorized','not permitted','invalid login key','permission denied'))}
+                        if label=='plugin' and r.status==200 and report[label]['backup_manager_marker'] and not report[label]['auth_denied']:
+                            report[label]['interface']=backup_interface(raw)
                 except Blocked as e:report[label]={'state':str(e)}
                 except Exception:report[label]={'state':'network_or_invalid_response'}
             return report
