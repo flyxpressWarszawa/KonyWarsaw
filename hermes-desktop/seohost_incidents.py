@@ -171,9 +171,69 @@ async def run(secret,repair=False):
                     except Exception:receipt['state']='rollback_uncertain_requires_review'
                 elif receipt['state']=='preflight':receipt['state']='preflight_failed'
 
+        async def backup_inventory(domain):
+            # No account-wide restore: these archives can contain other portals,
+            # mail and database credentials. Return only domain-specific metadata.
+            report={'matched':[],'shared_archives':0,'unverified':0}
+            try:
+                names=await list_names('backups')
+                for name in sorted(names):
+                    if not re.fullmatch(r'[A-Za-z0-9._-]{1,200}',name) or name in ('.','..'):continue
+                    archive=bool(re.search(r'\.(?:zip|tar|tar\.gz|tgz|tar\.zst)$',name,re.I))
+                    match=bool(re.search(r'(?<![A-Za-z0-9])'+re.escape(domain)+r'(?![A-Za-z0-9])',name,re.I))
+                    if not match:
+                        if archive:report['shared_archives']+=1
+                        continue
+                    path='backups/'+name
+                    try:
+                        kind=await stat(path)
+                        item={'name':name,'type':kind,'archive':archive}
+                        if kind=='dir':
+                            contents=await list_names(path)
+                            item['has_public_html']='public_html' in contents
+                            item['has_wp_content']='wp-content' in contents
+                        report['matched'].append(item)
+                    except Exception:report['unverified']+=1
+            except Blocked as e:report['reason']=str(e)
+            except Exception:report['reason']='network_or_invalid_response'
+            return report
+
+        async def index_diagnosis(domain):
+            root='domains/'+domain+'/public_html'
+            path=root+'/index.php'
+            try:
+                await check_dir(root)
+                if await stat(path)!='file':return {'state':'not_confirmed'}
+                async with da.get(HOST+'/api/filemanager/download',params={'path':path},allow_redirects=False) as r:
+                    if r.status!=200:raise Blocked('download_http_'+str(r.status))
+                    raw=(await bounded(r)).decode('utf-8','replace')
+                return {'state':'read','wordpress_bootstrap':'wp-blog-header.php' in raw,
+                    'php_tag':'<?php' in raw,'references_wp_load':'wp-load.php' in raw,
+                    'has_html':'<html' in raw.lower()}
+            except Blocked as e:return {'state':str(e)}
+            except Exception:return {'state':'network_or_invalid_response'}
+
+        async def log_categories(domain):
+            try:
+                raw=(await log(domain)).lower()
+                patterns={'php_fatal':r'php fatal error|php parse error',
+                    'php_handler':r'primary script unknown|no input file specified|failed to read fastcgi header|proxy_fcgi|premature end of script',
+                    'permission':r'permission denied|access forbidden',
+                    'missing_file':r'no such file or directory|failed opening required',
+                    'resource':r'allowed memory size|no space left|disk quota|resource limit|maximum execution time',
+                    'database':r'mysqli_sql_exception|error establishing a database connection|access denied for user',
+                    'rewrite':r'invalid command|rewrite rule|rewritecond|internal redirect'}
+                return {'state':'read','matches':{k:len(re.findall(p,raw)) for k,p in patterns.items()},
+                    'empty':not raw.strip()}
+            except Blocked as e:return {'state':str(e)}
+            except Exception:return {'state':'network_or_invalid_response'}
+
         async def detailed(domain):
             root='domains/'+domain+'/public_html'
             report={'paths':{},'http':{},'local_logs':{},'config_flags':{}}
+            report['backup_inventory']=await backup_inventory(domain)
+            report['index_diagnosis']=await index_diagnosis(domain)
+            report['server_log_categories']=await log_categories(domain)
             for label,path in (('root',root),('domain','domains/'+domain),('home_backups','backups')):
                 try:
                     names=await list_names(path)
@@ -260,8 +320,8 @@ async def run(secret,repair=False):
                     out['details']=await detailed(domain)
                 if not repair or evidence.get('reason')!='fresh_plugin_fatal' or not out['wordpress_directory']:
                     out['state']='diagnosed_no_plugin_mutation'
-                    if repair and out.get('details',{}).get('paths',{}).get('.htaccess')=='file':
-                        await try_htaccess(domain,out)
+                    # Previous trial found custom rules. Do not retry or remove them.
+                    out['next_action']='select_verified_domain_backup_or_host_php_repair'
                     continue
                 plugin=evidence['plugin']
                 live=root+'/wp-content/plugins/'+plugin
