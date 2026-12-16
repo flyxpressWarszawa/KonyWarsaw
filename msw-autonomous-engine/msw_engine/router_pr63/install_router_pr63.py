@@ -89,7 +89,18 @@ def snapshot(rows):
 
 def identity(client):
     r=client.call('status')
-    require(isinstance(r,dict) and r.get('paused') is False and r.get('agentId')=='hermes-render-central','REGISTRY_IDENTITY')
+    require(isinstance(r,dict) and r.get('status')=='CONNECTED' and r.get('paused') is False and r.get('agentId')=='hermes-render-central','REGISTRY_IDENTITY')
+
+
+def registry_client():
+    client_dir=BASE/'msw-ai-registry'
+    require(realdir(client_dir),'REGISTRY_DIR')
+    src=client_dir/'hermes_panel_client.py'
+    require(src.is_file() and src.resolve()==src and src.stat().st_uid==os.geteuid(),'REGISTRY_CLIENT')
+    if str(client_dir) not in sys.path:
+        sys.path.append(str(client_dir))
+    from hermes_panel_client import Client
+    return Client()
 
 
 def collect(client):
@@ -156,6 +167,10 @@ def run():
     STATE.mkdir(mode=0o700,exist_ok=True);require(realdir(STATE),'STATE_DIR')
     with os.fdopen(os.open(STATE/'lock',os.O_WRONLY|os.O_CREAT|os.O_NOFOLLOW,0o600),'w') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        client=registry_client()
+        # Apply the pause gate to both a new installation and an idempotent
+        # restart of an already installed release.
+        identity(client)
         dest=ROOT/NAME;receipt=STATE/'receipt.json'
         if os.path.lexists(dest):
             verify_release(dest,files);verify_visible(HOME);proof=local_check(node,dest)
@@ -164,10 +179,7 @@ def run():
             else: exclusive_write(receipt,(json.dumps(dict(proof,routerCommit=ROUTER_COMMIT,nativeVisible=True,previousV3Preserved=True,configUnchanged=True),sort_keys=True)+'\n').encode())
             print('MSW_PR63_NATIVE VERIFIED '+json.dumps(dict(proof,routerCommit=ROUTER_COMMIT,nativeVisible=True,previousV3Preserved=True,created=False),sort_keys=True),flush=True);return
         require(not os.path.lexists(receipt) and not visible(HOME,True),'NAME_COLLISION')
-        client_dir=BASE/'msw-ai-registry';require(realdir(client_dir),'REGISTRY_DIR')
-        src=client_dir/'hermes_panel_client.py';require(src.is_file() and src.resolve()==src and src.stat().st_uid==os.geteuid(),'REGISTRY_CLIENT')
-        sys.path.append(str(client_dir));from hermes_panel_client import Client
-        raw=collect(Client())
+        raw=collect(client)
         with tempfile.TemporaryDirectory(dir=STATE) as tmp:
             trial=Path(tmp);(trial/'skills').mkdir(mode=0o700);stage=trial/'skills'/NAME;stage.mkdir(mode=0o700)
             for n,data in files.items():exclusive_write(stage/n,data)
@@ -192,3 +204,4 @@ if __name__=='__main__':
     except Exception as exc:
         # Never log registry responses, credentials or customer content.
         code=str(exc); print('MSW_PR63_NATIVE HOLD '+(code if type(exc) is ValueError and re.fullmatch(r'[A-Z_]{1,48}',code) else type(exc).__name__),flush=True);sys.exit(1)
+
