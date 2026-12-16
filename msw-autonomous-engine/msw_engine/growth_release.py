@@ -144,14 +144,15 @@ def prior_text(s):
     return (HEADER + proposal.render(book["clauses"], ids)).encode()
 
 
-def update(root, home, read, permitted, mask, history, question, receipt, publish=skill.publish):
+def update(root, home, read, permitted, mask, history, question, receipt, publish=skill.publish, *, technical=False):
     """The CRM worker lock serializes this journal. The live pointer is one atomic file."""
     path = root / "joint.json"
     initial = pack([], [])
     s = read(path) if os.path.lexists(path) else dict(current=initial, prior=None, mask=0, request=None,
                                                      history=[], processed=None, version=1)
     ensure(s["version"] == 1 and type(mask) is int and 0 <= mask < 1024, "version")
-    event = {"event":"CURRENT"}
+    ensure(not technical or mask in (256, 768), "technical_scope")
+    event = {"event":"CURRENT", "technicalOnly":technical}
     def native(book, m):
         return document(book, m, neutral=s.get("neutral", False))
 
@@ -192,7 +193,14 @@ def update(root, home, read, permitted, mask, history, question, receipt, publis
         event.update(id=req["id"], revision=receipt["revision"])
         if new is old and receipt["result"] == "PASS" and receipt.get("example"):
             try:
+                ensure(req.get("technicalOnly", False) == technical, "changed_scope")
+                if technical:
+                    idx, hit, miss = receipt["example"]
+                    ensure(idx == -1 and not (hit | miss | req["mask"]) & ~768, "technical_scope")
                 new, details = build(old, req, receipt["example"])
+                if technical and any(n & ~768 for n in details["after"][:2]):
+                    new = old
+                    raise ValueError("technical_scope")
                 event.update(event="RELEASE", **details)
             except ValueError as exc:
                 event.update(event="REJECTED", reason=str(exc) if re.fullmatch("[a-z_]{1,32}", str(exc)) else "validation")
@@ -215,7 +223,7 @@ def update(root, home, read, permitted, mask, history, question, receipt, publis
         s["history"] = (s["history"] + [mask])[-96:]
     if question and (not s.get("request") or s["request"]["id"] != question["id"]):
         seed = proposal.propose(mask, s["history"][:-1], new["clauses"])
-        s["request"] = dict(id=question["id"], mask=mask, seed=seed, base=new["sha"])
+        s["request"] = dict(id=question["id"], mask=mask, seed=seed, base=new["sha"], technicalOnly=technical)
     ensure(permitted(), "pause")
     proof = crm.save(path, s)
     saved = read(path)

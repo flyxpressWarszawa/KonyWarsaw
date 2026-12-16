@@ -169,3 +169,20 @@ class Deployment(unittest.TestCase):
         with patch.object(compiler, "verify", wraps=compiler.verify) as check:
             self.run_step()
         self.assertTrue(any(c.kwargs.get("installed") == code for c in check.call_args_list))
+
+    def test_infrastructure_scope_is_explicit(self):
+        def step(q, receipt):
+            return release.update(self.root, self.home, cycle.read_json, lambda:True,
+                                  768, True, q, receipt, publish=publish, technical=True)
+        self.run_step(Q)
+        self.assertEqual(step(None, approval([-1,3,1]))[0]["reason"],"changed_scope")
+        step({"id":"b"*24},None)
+        self.assertEqual(step(None,approval([-1,769,256],"b"*24))[0]["reason"],"technical_scope")
+        step({"id":"c"*24},None)
+        event, _ = step(None,approval([-1,768,256],"c"*24))
+        self.assertEqual(event["event"], "RELEASE")
+        self.assertEqual(event["after"], [768,0,8])
+        self.assertTrue(event["technicalOnly"])
+        self.assertIn("liczby skanowanych",self.doc.read_text())
+        step({"id":"d"*24},None)
+        self.assertEqual(step(None,approval([0,256,512],"d"*24))[0]["reason"],"technical_scope")

@@ -15,7 +15,7 @@ _CONTEXT = {
     ("AMBIGUOUS", "CATEGORY"): "Sprawdź osobno sprawy bez określonej usługi i te, w których opis pasuje do kilku branż.",
     ("SEARCH", "AMBIGUOUS"): "Sprawdź na przykładzie syntetycznym, czy niejednoznaczna branża wyklucza sugestię fachowca.",
     ("REVIEW", "SEARCH"): "Oddziel sprawdzanie dostępności od szukania kandydatów. Kandydat nie oznacza potwierdzonego terminu.",
-    ("ROUTER", "MODEL"): "Sprawdź lokalny dobór procedury na stałym przykładzie bez modelu. Oceń oddzielnie dostępność dostawcy.",
+    ("ROUTER", "MODEL"): "Sprawdź zgodność liczby skanowanych spraw, aktywnych wpisów i przypisanych etapów. Przy rozbieżności pozostaw obsługę wstrzymaną. Wykonaj lokalny test na fikcyjnym przykładzie. Oceń osobno dostępność modelu.",
 }
 _GUIDE = {
     "MAIL": ("niepewne nadanie", "Sprawdź dowód nadania w odpowiednim wątku. Nie ponawiaj wysyłki."),
@@ -26,7 +26,7 @@ _GUIDE = {
     "SEARCH": ("etap poszukiwania", "Sprawdź kompletność informacji o miejscowości i specjalizacji przed oceną dopasowania."),
     "REVIEW": ("ocena kandydatów", "Rozdziel zgodność specjalizacji, dostępność i potwierdzony termin."),
     "AMBIGUOUS": ("niejasna branża", "Sprawdź, czy opis pozwala wybrać jedną branżę. Przy wątpliwościach zachowaj blokadę dopasowania."),
-    "ROUTER": ("błąd doboru procedury", "Porównaj wersję katalogu i oczekiwany identyfikator procedury w teście lokalnym."),
+    "ROUTER": ("problem z przypisaniem etapu lub procedury", "Porównaj liczby spraw i etapów oraz wersję katalogu. Zachowaj blokadę do czasu potwierdzenia spójności."),
     "MODEL": ("niedostępny model", "Porównaj ostatni potwierdzony wynik i stan dostawcy. Nie wywołuj modelu."),
 }
 
