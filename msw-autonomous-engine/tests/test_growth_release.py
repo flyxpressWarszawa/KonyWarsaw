@@ -89,6 +89,7 @@ class Deployment(unittest.TestCase):
         self.assertEqual(event["event"], "REJECTED")
         self.assertEqual(event["reason"], "example_focus")
         self.assertEqual(event["rules"], 0)
+        self.assertFalse(self.doc.exists())
 
     def test_bad_candidate_no_change(self):
         first = self.first()
