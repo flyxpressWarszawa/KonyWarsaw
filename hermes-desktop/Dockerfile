@@ -13,5 +13,5 @@ RUN mkdir -p /etc/chromium/policies/managed && cp /opt/desktop/policies.json /et
 USER hermes
 WORKDIR /opt/desktop
 ENV DISPLAY=:99 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-RUN python check_actions.py && python check_panel.py
+RUN python seohost_incidents.py && python check_actions.py && python check_panel.py
 CMD ["python","server.py"]
