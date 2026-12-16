@@ -7,6 +7,8 @@ from urllib.parse import urlparse
 from aiohttp import web, ClientSession, ClientTimeout, WSMsgType
 
 SECRET=os.environ.get('DESKTOP_SECRET','')
+# Keep DirectAdmin credential out of Chromium and other child process environments.
+DIRECTADMIN_KEY=os.environ.pop('MSW_DIRECTADMIN_KEY','')
 relay=PhoneRelay(SECRET)
 COOKIE=hmac.new(SECRET.encode(),b'hermes-desktop-session',hashlib.sha256).hexdigest()
 PROCS=[]
@@ -77,6 +79,39 @@ async def voice_turn(request):
     if len(answer)>520:
         answer=answer[:515].rsplit(' ',1)[0]+'…'
     return web.json_response({'answer':answer,'engine':'msw-local-qwen3-v1'})
+
+async def seohost_probe(request):
+    # Bearer only, no browser cookie, no caller-selected destination or command.
+    if len(SECRET)<32 or not hmac.compare_digest(request.headers.get('Authorization',''),'Bearer '+SECRET):
+        raise web.HTTPForbidden()
+    if request.query_string or request.headers.get('Origin'):
+        raise web.HTTPForbidden()
+    if not DIRECTADMIN_KEY or len(DIRECTADMIN_KEY)>1024:
+        return web.json_response({'verified':False,'reason':'not_configured'},status=503)
+    from urllib.parse import parse_qsl
+    from aiohttp import BasicAuth
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=10),trust_env=False) as client:
+            async with client.get('https://h105.seohost.pl:2222/CMD_API_SHOW_DOMAINS',
+                                  auth=BasicAuth('srv130988',DIRECTADMIN_KEY),
+                                  allow_redirects=False) as response:
+                if response.status!=200:
+                    return web.json_response({'verified':False,'upstream_status':response.status},status=502)
+                raw=bytearray()
+                async for chunk in response.content.iter_chunked(8192):
+                    raw.extend(chunk)
+                    if len(raw)>262144:
+                        raise ValueError('oversize')
+                pairs=parse_qsl(raw.decode('utf-8'),strict_parsing=True,max_num_fields=1000)
+                domains=[v for k,v in pairs if k=='list[]']
+                import re
+                if any(k=='error' and v!='0' for k,v in pairs) or not domains or len(set(domains))!=len(domains) or any(not re.fullmatch(r'[a-zA-Z0-9.-]{1,253}',d) for d in domains):
+                    raise ValueError('invalid inventory')
+                return web.json_response({'verified':True,'account':'srv130988','domain_count':len(domains),
+                    'ups_present':'serwis-ups.com.pl' in domains,
+                    'cooling_present':'serwisurzadzenchlodniczych.pl' in domains,'write_verified':False})
+    except Exception:
+        return web.json_response({'verified':False,'reason':'probe_failed'},status=502)
 
 async def health(request):
     ready=len(PROCS)==3 and all(p.returncode is None for p in PROCS)
@@ -374,6 +409,7 @@ for path in central.ROUTES: app.router.add_post(path,central.transfer)
 app.router.add_post('/voice/v1/turn',voice_turn)
 app.router.add_post('/iphone/v1/check',relay.poll)
 app.router.add_post('/iphone/v1/control',relay.control)
+app.router.add_get('/seohost/v1/probe',seohost_probe)
 app.router.add_get('/health',health);app.router.add_get('/',home);app.router.add_post('/session',session)
 app.router.add_get('/launch',launch);app.router.add_post('/api',api);app.router.add_get('/websockify',socket)
 app.router.add_static('/', '/usr/share/novnc/',show_index=False)
