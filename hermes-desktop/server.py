@@ -80,14 +80,9 @@ async def voice_turn(request):
         answer=answer[:515].rsplit(' ',1)[0]+'…'
     return web.json_response({'answer':answer,'engine':'msw-local-qwen3-v1'})
 
-async def seohost_probe(request):
-    # Bearer only, no browser cookie, no caller-selected destination or command.
-    if len(SECRET)<32 or not hmac.compare_digest(request.headers.get('Authorization',''),'Bearer '+SECRET):
-        raise web.HTTPForbidden()
-    if request.query_string or request.headers.get('Origin'):
-        raise web.HTTPForbidden()
+async def seohost_inventory():
     if not DIRECTADMIN_KEY or len(DIRECTADMIN_KEY)>1024:
-        return web.json_response({'verified':False,'reason':'not_configured'},status=503)
+        return {'verified':False,'reason':'not_configured'}
     from urllib.parse import parse_qsl
     from aiohttp import BasicAuth
     try:
@@ -96,7 +91,7 @@ async def seohost_probe(request):
                                   auth=BasicAuth('srv130988',DIRECTADMIN_KEY),
                                   allow_redirects=False) as response:
                 if response.status!=200:
-                    return web.json_response({'verified':False,'upstream_status':response.status},status=502)
+                    return {'verified':False,'upstream_status':response.status}
                 raw=bytearray()
                 async for chunk in response.content.iter_chunked(8192):
                     raw.extend(chunk)
@@ -107,11 +102,20 @@ async def seohost_probe(request):
                 import re
                 if any(k=='error' and v!='0' for k,v in pairs) or not domains or len(set(domains))!=len(domains) or any(not re.fullmatch(r'[a-zA-Z0-9.-]{1,253}',d) for d in domains):
                     raise ValueError('invalid inventory')
-                return web.json_response({'verified':True,'account':'srv130988','domain_count':len(domains),
+                return {'verified':True,'account':'srv130988','domain_count':len(domains),
                     'ups_present':'serwis-ups.com.pl' in domains,
-                    'cooling_present':'serwisurzadzenchlodniczych.pl' in domains,'write_verified':False})
+                    'cooling_present':'serwisurzadzenchlodniczych.pl' in domains,'write_verified':False}
     except Exception:
-        return web.json_response({'verified':False,'reason':'probe_failed'},status=502)
+        return {'verified':False,'reason':'probe_failed'}
+
+async def seohost_probe(request):
+    # Bearer only, no browser cookie, no caller-selected destination or command.
+    if len(SECRET)<32 or not hmac.compare_digest(request.headers.get('Authorization',''),'Bearer '+SECRET):
+        raise web.HTTPForbidden()
+    if request.query_string or request.headers.get('Origin'):
+        raise web.HTTPForbidden()
+    result=await seohost_inventory()
+    return web.json_response(result,status=200 if result['verified'] else 502)
 
 async def health(request):
     ready=len(PROCS)==3 and all(p.returncode is None for p in PROCS)
@@ -177,7 +181,12 @@ async def cdp(tab,method,params=None):
 
 async def api(request):
     d=await request.json(); action=d.get('action'); items=await tabs()
-    if action=='tabs': return web.json_response({'tabs':[{k:t[k] for k in ('id','title','url')} for t in items]})
+    if action=='tabs':
+        # Return only bounded non-secret proof to the existing authenticated tool.
+        data={'tabs':[{k:t[k] for k in ('id','title','url')} for t in items]}
+        if len(SECRET)>=32 and hmac.compare_digest(request.headers.get('Authorization',''),'Bearer '+SECRET):
+            data['seohost']=await seohost_inventory()
+        return web.json_response(data)
     tab=next((x for x in items if x['id']==d.get('tab')),None)
     if action=='open':
         url=d.get('url',''); parsed=urlparse(url)
