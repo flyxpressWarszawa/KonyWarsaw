@@ -168,7 +168,12 @@ async def seohost_prepare_repair():
 
 async def run_seohost_prepare():
     global REPAIR_RECEIPT
+    from seohost_incidents import run
     REPAIR_RECEIPT=await seohost_prepare_repair()
+    try:
+        REPAIR_RECEIPT['incidents']=await run(DIRECTADMIN_KEY,repair=True)
+    except Exception:
+        REPAIR_RECEIPT['incidents']={'state':'diagnostics_unavailable'}
     # Only fixed statuses and known domain names, never provider body or secret.
     print('MSW-SEOHOST-PREPARE '+json.dumps(REPAIR_RECEIPT),flush=True)
 
