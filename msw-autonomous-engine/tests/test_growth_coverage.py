@@ -98,3 +98,62 @@ class Coverage(unittest.TestCase):
                 client.stopped=True
                 with self.assertRaises(ValueError):
                     growth.joint(client,state,False,lambda:T)
+
+
+class PanelError(Exception):
+    def __init__(self,status):
+        self.status = status
+
+
+class TransientCoverage(unittest.TestCase):
+    def simulate(self, answers, pause=False):
+        class Panel(Fake):
+            reads = 0
+
+            def call(self, operation, args=None):
+                if operation == "status":
+                    if pause and self.reads:
+                        self.stopped = True
+                    return super().call(operation)
+                if operation != "portals.run" or args != dict(op="assignments",portal="crm",args={}):
+                    raise AssertionError()
+                reply = answers[self.reads]
+                self.reads += 1
+                if isinstance(reply,Exception):
+                    raise reply
+                return reply
+        self.panel = Panel()
+        with patch.object(crm.time, "sleep") as self.delay:
+            return crm.read_cycle(self.panel, None, lambda:T)
+
+    def test_single_safe_read_recovers(self):
+        for exc in (PanelError(409), PanelError(502), TimeoutError()):
+            snapshot = data()
+            snapshot["coverage"].update(total=1,scanned=1)
+            result = self.simulate([exc,snapshot])
+            self.assertEqual(self.panel.reads,2)
+            self.delay.assert_called_once_with(8)
+            self.assertEqual(result["state"],"ready")
+            self.assertEqual(result["plans"][0]["state"],"HOLD")
+
+    def test_no_retry_after_permission_or_rate_error(self):
+        for status in (400,401,403,429):
+            with self.assertRaises(PanelError):
+                self.simulate([PanelError(status)])
+            self.assertEqual(self.panel.reads,1)
+            self.delay.assert_not_called()
+
+    def test_pause_between_reads(self):
+        with self.assertRaises(ValueError):
+            self.simulate([PanelError(409)],pause=True)
+        self.assertEqual(self.panel.reads,1)
+
+    def test_unavailable_never_returns_rows(self):
+        result = self.simulate([TimeoutError(),PanelError(409)])
+        self.assertEqual(result,dict(crm.hold(T),diagnostic="read_unavailable"))
+        self.assertEqual(self.panel.reads,2)
+        self.assertTrue(growth.diagnostic_window(result,T)[0])
+        with self.assertRaises(ValueError):
+            growth.diagnostic_window(result,T+900)
+        with self.assertRaises(ValueError):
+            growth.diagnostic_window(dict(result,plans=[{}]),T)

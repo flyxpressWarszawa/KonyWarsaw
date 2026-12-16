@@ -245,9 +245,33 @@ def coverage_gap(snapshot):
             and set(active) == set(routed) and len(active) == len(set(active)) == len(routed) < total)
 
 
+def _assignments(client):
+    return client.call("portals.run", {"op": "assignments", "portal": "crm", "args": {}})
+
+
+def _temporary(exc):
+    # The portal maps read conflicts and upstream timeouts to 409. Never
+    # retry auth failures, pauses, rate limits, validation or non-read operations.
+    return (isinstance(exc, (TimeoutError, ConnectionError)) or
+            (type(exc).__name__ == "PanelError" and getattr(exc, "status", None) in (409, 500, 502, 503, 504)))
+
+
 def read_cycle(client, router, clock=time.time):
     crm_ready(client, clock())
-    matching = client.call("portals.run", {"op": "assignments", "portal": "crm", "args": {}})
+    try:
+        matching = _assignments(client)
+    except Exception as first:
+        if not _temporary(first):
+            raise
+        time.sleep(8)
+        crm_ready(client, clock())
+        try:
+            matching = _assignments(client)
+        except Exception as second:
+            if not _temporary(second):
+                raise
+            crm_ready(client, clock())
+            return dict(hold(clock()), diagnostic="read_unavailable")
     if coverage_gap(matching):
         crm_ready(client, clock())
         # Preserve the closed, immediately expired CRM state. Only the fact of
@@ -270,6 +294,7 @@ def summary(value):
     plans = value["plans"]
     return {"state": value["state"], "at": value["at"], "catalogVersion": RELEASE, "total": len(plans),
             "coverageGap": value.get("diagnostic") == "count_mismatch",
+            "readUnavailable": value.get("diagnostic") == "read_unavailable",
             "advisory": sum(x["state"] == "ADVISORY_ONLY" for x in plans),
             "held": sum(x["state"] == "HOLD" for x in plans),
             "specialistNoMatch": sum(x["specialistStatus"] == "NO_MATCH" for x in plans),
@@ -354,8 +379,11 @@ def process_start(pid):
 def one():
     try:
         value = run_live()
-    except Exception:
+    except Exception as exc:
         value = hold(time.time())
+        status = getattr(exc, "status", None)
+        code = status if type(status) is int and 400 <= status < 600 else None
+        print("MSW_CRM_ROUTER READ_HOLD " + json.dumps({"http":code,"type":type(exc).__name__}), flush=True)
     digest = save(STATE / "latest.json", value)
     print("MSW_CRM_ROUTER PLAN " + json.dumps({**summary(value), "receiptSha256": digest, "readbackVerified": True}, sort_keys=True), flush=True)
 
@@ -372,6 +400,8 @@ def loop(pid, birth):
             print("MSW_CRM_ROUTER HOLD already_running", flush=True)
             return
         print("MSW_CRM_ROUTER START " + json.dumps({"periodSeconds": PERIOD, "advisoryOnly": True, "actionsExecuted": False, "newService": False}), flush=True)
+        # Stagger the first poll from the operator inventory on worker startup.
+        time.sleep(15)
         while process_start(pid) == birth:
             start = time.monotonic()
             try:
