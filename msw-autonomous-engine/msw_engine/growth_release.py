@@ -100,6 +100,10 @@ def build(old, request, sample):
         seed, cases = clauses[target], tests[target]
         ensure(matches(seed, request["mask"]), "unobserved")
         ensure(not matches(seed, hit) or matches(seed, miss), "no_defect")
+    focus = 1 << seed[2]
+    # A labelled positive must contain the rule's focus and the negative must
+    # remove it. Otherwise a context bit can be mistaken for the main signal.
+    ensure(hit & focus and not miss & focus, "example_focus")
     tests[target] = [sorted(set(values + [v])) for values, v in zip(cases, (hit, miss))]
     # Execute the draft first. A repair is counted only if its tests really fail.
     _, draft = compiler.verify(clauses)
@@ -235,3 +239,4 @@ def update(root, home, read, permitted, mask, history, question, receipt, publis
                  examples=sum(len(xs) for pair in live["tests"] for xs in pair),
                  active=matrix[mask], paidCalls=0, sent=0)
     return event, s.get("request")
+
