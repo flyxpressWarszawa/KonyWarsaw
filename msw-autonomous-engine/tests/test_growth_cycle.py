@@ -221,3 +221,19 @@ class Cycles(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_cycle()
         self.assertFalse(g.STATE.exists())
+
+    def test_second_line_requires_same_nonce_and_owner_record(self):
+        for token, ok in [(self.q["id"], True),("c"*24, False)]:
+            s = g.load_state()
+            s["question"] = self.q
+            data, _ = pair()
+            self.registry = data
+            src, event = data["sources"][0], data["events"][0]
+            src["id"] = event["target"] = "msw-growth-joint-20261216-01"
+            src["summary"] = event["payload"]["summary"] = (
+                "GROW1 " + self.q["id"] + " TRIAGE\nRULE2 " + token + " NEW 3 1\nDo not execute")
+            g.consume(self, router, s, lambda: self.now)
+            receipt = g.load_state()["receipt"]
+            self.assertEqual(receipt["result"], "PASS")
+            self.assertEqual(receipt.get("example"), [-1,3,1] if ok else None)
+            self.assertNotIn("Do not execute", str(receipt))

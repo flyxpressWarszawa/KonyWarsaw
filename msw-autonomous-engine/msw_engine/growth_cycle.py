@@ -20,7 +20,7 @@ from msw_engine import growth_skill as skill
 ROOT = crm.BASE / "msw-growth-v1"
 STATE = ROOT / "state.json"
 TICKET = re.compile(r"GROW1 ([0-9a-f]{24}) (GUARD|TRIAGE|ESTIMATE|WELD)")
-SOURCE = re.compile(r"msw-(?:hermes-10x|growth-pilot)-[0-9]{8}-[0-9]{2}")
+SOURCE = re.compile(r"msw-(?:hermes-10x|growth-pilot|growth-joint)-[0-9]{8}-[0-9]{2}")
 TASKS = ("GUARD", "TRIAGE", "ESTIMATE", "WELD")
 TTL = 10800
 ensure = rules.ensure
@@ -143,6 +143,14 @@ def consume(client, router, state, clock):
     # Reserve once before the local test. An interrupted attempt is never replayed.
     state["question"] = None
     r = dict(id=q["id"], task=task, result="INCOMPLETE", revision=revision, checks=0)
+    # Optional second line: two labelled synthetic inputs, never remote code.
+    from msw_engine.growth_release import example
+    src, = [e for e in reg["events"] if e["seq"] == revision]
+    lines = src["payload"]["summary"].split("\n", 2)
+    if len(lines) > 1:
+        pair = example(lines[1], q["id"])
+        if pair is not None:
+            r["example"] = pair
     state["receipt"] = r
     crm.save(STATE, state)
     try:
@@ -243,6 +251,7 @@ def cycle(client, router, clock=time.time, publisher=skill.publish):
     state["observed"] = (state["observed"] + [signals])[-96:]
     state["last"] = plan["at"]
     state["rounds"] += 1
+    state["verifiedAt"] = state["last"] if passed else None
     q = state["question"]
     if not q or now - q["at"] >= TTL:
         q = dict(id=secrets.token_hex(12), at=int(clock()), revision=s["registryRevision"])
@@ -264,6 +273,24 @@ class Panel:
         ensure(operation in ("status", "snapshot"), "read_only")
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             return self.client.call(operation)
+
+
+def joint(panel, state, history, clock=time.time):
+    from msw_engine import growth_release as release, growth_proposal as proposal
+    plan = read_json(crm.STATE / "latest.json")
+    ensure(plan["state"] == "ready" and plan["advisoryOnly"] is True
+           and plan["actionsExecuted"] is False and plan["at"] == state["verifiedAt"]
+           and 0 <= clock() - plan["at"] < crm.PERIOD, "joint_plan")
+
+    def permitted():
+        return gate(panel.call("status"), clock()) and clock() < plan["expiresAt"]
+
+    mask = proposal.observe(plan, state["observed"][-1])
+    event, request = release.update(ROOT, crm.HOME, read_json, permitted, mask, history,
+                                    state["question"], state["receipt"])
+    print("MSW_GROWTH_V2 " + json.dumps(event, sort_keys=True), flush=True)
+    if request:
+        print("MSW_GROWTH_V2 " + json.dumps(dict(event="PROPOSAL", **request), sort_keys=True), flush=True)
 
 
 def main():
@@ -290,11 +317,16 @@ def main():
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             return _route(q, crm.HOME)
 
+    new_install = not os.path.lexists(ROOT / "joint.json")
     state = cycle(panel, route)
-    # The first deployment allows one early readback without another service.
-    if state["rounds"] == 1:
-        time.sleep(95)
-        consume(panel, route, state, time.time)
+    if state.get("verifiedAt"):
+        joint(panel, state, True)
+        if new_install and state["question"]:
+            # Allow the initial reviewer to return examples before the next tick.
+            time.sleep(100)
+            consume(panel, route, state, time.time)
+            if not state["question"]:
+                joint(panel, state, False)
 
 
 if __name__ == "__main__":
