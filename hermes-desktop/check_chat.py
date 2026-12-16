@@ -52,7 +52,7 @@ async def actions(server,panel,page,evaluate):
     async def fixture(messages):
         calls.append(messages)
         return 'tab_snapshot'
-    async def send(prompt,marker):
+    async def send(prompt,marker,required=()):
         await asyncio.sleep(.8)
         state=await evaluate(panel,"""(()=>{
           const box=document.querySelector('#promptInput');
@@ -62,14 +62,17 @@ async def actions(server,panel,page,evaluate):
           document.querySelector('#composer').requestSubmit();return true;
         })()""")
         if not state:raise RuntimeError('Composer not ready')
-        for _ in range(50):
+        # SSE renders the tool receipt before the complete snapshot text.
+        # Do not stop polling until the actual expected fixture is visible.
+        for _ in range(100):
             await asyncio.sleep(.3)
             v=await evaluate(panel,"document.querySelector('#messages')?.innerText") or ''
-            if marker in v:return v
+            if marker in v and (not required or any(item in v for item in required)):return v
         print('Isolated chat response',v[-380:])
         raise RuntimeError('Missing chat receipt '+marker)
     with patch.object(central,'configured',return_value=True),patch.object(central,'infer',fixture):
-        v=await send('AI: Odczytaj kartę','potwierdzone przez wtyczkę')
+        v=await send('AI: Odczytaj kartę','potwierdzone przez wtyczkę',
+                     ('Rzeka Testowa','Serwis testowy','Koniec'))
         if 'tab_snapshot' not in v or 'Wybór Qwena' not in v or not any(
                 i in v for i in ('Rzeka Testowa','Serwis testowy','Koniec')):
             print('Isolated read',v[-360:])
