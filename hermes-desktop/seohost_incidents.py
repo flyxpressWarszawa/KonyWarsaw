@@ -360,9 +360,22 @@ async def run(secret,repair=False):
                 opts=interface.get('snapshot',[])
                 if len(opts)!=1 or opts[0].get('label')!='2026-12-06 00:50' or opts[0].get('value')!='4':
                     raise Blocked('snapshot_identity_changed')
-                urls=set(re.findall(r'\bapiUrl\s*[:=]\s*["\x27]([^"\x27]+)["\x27]',raw))
-                urls={u if u.startswith(prefix) else prefix+u for u in urls
-                      if re.fullmatch(r'(?:/CMD_PLUGINS/backup_manager/)?[A-Za-z0-9_./-]{1,140}',u) and '..' not in u}
+                # Support both JavaScript object syntax and quoted JSON keys.
+                candidates=set(re.findall(r'\bapiUrl["\x27]?\s*[:=]\s*["\x27]([^"\x27]+)["\x27]',raw))
+                # Additional evidence from literal first-party plugin routes.
+                literals=set(re.findall(r'/CMD_PLUGINS/backup_manager/[A-Za-z0-9_./-]{1,140}',raw))
+                report['api_route_candidates']=sorted(u for u in literals if '..' not in u and '/images/' not in u)[:25]
+                urls=set()
+                for u in candidates:
+                    if u.startswith(HOST+prefix):u=u[len(HOST):]
+                    if u.startswith(prefix):
+                        path=u
+                    elif re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_./-]{0,139}',u):
+                        path=prefix+u
+                    else:continue
+                    if re.fullmatch(re.escape(prefix)+r'[A-Za-z0-9_./-]{1,140}',path) and '..' not in path and '/images/' not in path:
+                        urls.add(path)
+                report['configured_api_candidates']=sorted(urls)
                 if len(urls)!=1:raise Blocked('api_url_not_unambiguous')
                 url=HOST+next(iter(urls))
                 async def api(action,**params):
