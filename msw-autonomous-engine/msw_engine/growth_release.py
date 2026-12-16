@@ -3,8 +3,10 @@
 Only bounded predicates over aggregate flags. All executable bytes are derived
 locally from a fixed grammar. A stored program must match that grammar exactly.
 """
+import json
 import os
 import re
+import time
 from itertools import combinations
 
 from msw_engine import crm_router_native as crm
@@ -59,10 +61,16 @@ def fit(seed, tests):
     return min(options)[-1]
 
 
+def suite_digest(tests):
+    return digest(json.dumps(tests, separators=(",", ":")).encode("ascii"))
+
+
 def verify(book):
     clauses, tests = book["clauses"], book["tests"]
     compiler.validate(clauses)
     ensure(len(tests) == len(clauses), "missing_tests")
+    if "suite" in book:
+        ensure(book["suite"] == suite_digest(tests), "regression")
     source = compiler.compile_source(clauses)
     ensure(book["code"] == source.decode("ascii") and book["sha"] == digest(source), "program_drift")
     raw, matrix = compiler.verify(clauses, installed=book["code"].encode("ascii"))
@@ -76,22 +84,26 @@ def verify(book):
 
 def pack(clauses, tests):
     source = compiler.compile_source(clauses)
-    return dict(clauses=clauses, tests=tests, code=source.decode("ascii"), sha=digest(source))
+    return dict(clauses=clauses, tests=tests, code=source.decode("ascii"), sha=digest(source),
+                suite=suite_digest(tests))
 
 
 def build(old, request, sample):
     """Reproduce a counterexample, fix one rule, retain all earlier examples."""
     target, hit, miss = sample
     ensure(type(target) is int and -1 <= target < len(old["clauses"]), "target")
+    ensure(all(type(v) is int and 0 <= v < 1024 for v in (hit, miss)) and hit != miss, "mask")
     ensure(request["base"] == old["sha"], "stale_base")
     prior = verify(old)
     clauses = list(old["clauses"])
     tests = list(old["tests"])
-    if target == -1:
+    adding = target == -1
+    if adding:
         target = len(clauses)
         seed = request["seed"]
         ensure(seed is not None and matches(seed, request["mask"]), "unsupported")
         compiler.validate(clauses + [seed])
+        ensure(matches(seed, hit), "example_context")
         # Hermes supplies the positive observation and its focus-removed counterexample.
         cases = [[request["mask"]], [request["mask"] & ~(1 << seed[2])]]
         clauses.append(seed)
@@ -99,16 +111,25 @@ def build(old, request, sample):
     else:
         seed, cases = clauses[target], tests[target]
         ensure(matches(seed, request["mask"]), "unobserved")
-        ensure(not matches(seed, hit) or matches(seed, miss), "no_defect")
-    focus = 1 << seed[2]
-    # A labelled positive must contain the rule's focus and the negative must
-    # remove it. Otherwise a context bit can be mistaken for the main signal.
-    ensure(hit & focus and not miss & focus, "example_focus")
+    ensure(hit & (1 << seed[2]), "example_focus")
     tests[target] = [sorted(set(values + [v])) for values, v in zip(cases, (hit, miss))]
+    if not adding and matches(seed, hit) and not matches(seed, miss):
+        # A second opinion can add coverage without forcing a fake code change.
+        pair = dict(index=target, rule=seed, hit=hit, miss=miss)
+        ensure(request.get("boundary") == pair and request["seed"] is None
+               and not request.get("technicalOnly")
+               and proposal.boundary(request["mask"], clauses, old["tests"]) == pair, "no_defect")
+        extra = sum(map(len, tests[target])) - sum(map(len, cases))
+        ensure(extra > 0, "duplicate_tests")
+        new = pack(clauses, tests)
+        ensure(new["sha"] == old["sha"] and verify(new) == prior, "regression")
+        return new, dict(index=target, addedTests=extra, repaired=False, failures=0, passed=2)
     # Execute the draft first. A repair is counted only if its tests really fail.
     _, draft = compiler.verify(clauses)
     failures = int(target not in draft[hit]) + int(target in draft[miss])
     fixed = fit(seed, tests[target])
+    if (adding and fixed != seed) or fixed[0] != seed[0]:
+        ensure(proposal.supported_refinement(seed, fixed), "example_context")
     ensure((fixed != seed) == bool(failures), "repair_proof")
     clauses[target] = fixed
     new = pack(clauses, tests)
@@ -148,6 +169,13 @@ def prior_text(s):
     return (HEADER + proposal.render(book["clauses"], ids)).encode()
 
 
+def offer_boundary(ticket, book, technical):
+    """Also support an outstanding empty proposal from an older worker."""
+    if (ticket and ticket["seed"] is None and not technical and not ticket.get("technicalOnly")
+            and ticket["base"] == book["sha"] and "boundary" not in ticket):
+        ticket["boundary"] = proposal.boundary(ticket["mask"], book["clauses"], book["tests"])
+
+
 def update(root, home, read, permitted, mask, history, question, receipt, publish=skill.publish, *, technical=False):
     """The CRM worker lock serializes this journal. The live pointer is one atomic file."""
     path = root / "joint.json"
@@ -161,22 +189,42 @@ def update(root, home, read, permitted, mask, history, question, receipt, publis
         return document(book, m, neutral=s.get("neutral", False))
 
     ensure(permitted(), "pause")
-    # On a crash between native publication and the pointer swap, complete
-    # only a version that matches the exact saved pending bytes.
+    # Reconcile a completed swap, or rebuild the reviewed candidate once more
+    # if the process died before the swap. Never overwrite an unexpected file.
     if s.get("pending"):
         pending = s["pending"]
         verify(pending["book"])
         desired = native(pending["book"], pending["mask"])
-        if desired is not None and _same_live(home, desired):
-            publish(home, desired, desired, permitted, name=NAME)
+        evidence = pending.get("evidence")
+        # A tests-only change can have exactly the same presentation. Its
+        # presence on disk is no proof that the new suite was committed.
+        installed = (desired is not None and (not evidence or desired != prior_text(s))
+                     and _same_live(home, desired))
+        resume = False
+        if not installed:
+            ensure(_same_live(home, prior_text(s)), "conflict")
+            if evidence:
+                req = evidence["request"]
+                resume = (req["id"] == s["processed"] and req.get("technicalOnly", False) == technical
+                          and pending["mask"] == mask == req["mask"]
+                          and 0 <= time.time() - evidence["at"] < 1800)
+                if resume:
+                    rebuilt, _ = build(s["current"], req, evidence["example"])
+                    ensure(rebuilt == pending["book"], "regression")
+                else:
+                    event.update(event="REJECTED", reason="stale_recovery")
+        if installed or resume:
+            publish(home, desired, desired if installed else prior_text(s), permitted, name=NAME)
+            ensure(_same_live(home, desired) and permitted(), "native_readback")
             if pending.get("rollback"):
                 s["prior"] = None
-            elif pending["book"] != s["current"]:
+            elif pending["book"]["sha"] != s["current"]["sha"]:
                 s["prior"] = s["current"]
             s.update(current=pending["book"], mask=pending["mask"])
             event["event"] = "RECOVERED"
-        else:
-            ensure(_same_live(home, prior_text(s)), "conflict")
+        if evidence:
+            event.update(id=evidence["request"]["id"], revision=evidence["revision"])
+        ensure(permitted(), "pause")
         s.pop("pending")
         crm.save(path, s)
     old = s["current"]
@@ -192,6 +240,7 @@ def update(root, home, read, permitted, mask, history, question, receipt, publis
         event["event"] = "ROLLBACK"
     new = s["prior"] if event["event"] == "ROLLBACK" else old
     req = s.get("request")
+    offer_boundary(req, new, technical)
     if req and receipt and req["id"] == receipt["id"] and s.get("processed") != req["id"]:
         s.update(processed=req["id"], request=None)
         event.update(id=req["id"], revision=receipt["revision"])
@@ -205,7 +254,7 @@ def update(root, home, read, permitted, mask, history, question, receipt, publis
                 if technical and any(n & ~768 for n in details["after"][:2]):
                     new = old
                     raise ValueError("technical_scope")
-                event.update(event="RELEASE", **details)
+                event.update(event="TESTS" if "addedTests" in details else "RELEASE", **details)
             except ValueError as exc:
                 event.update(event="REJECTED", reason=str(exc) if re.fullmatch("[a-z_]{1,32}", str(exc)) else "validation")
     # When falling back to the empty baseline publish a neutral notice instead
@@ -217,10 +266,14 @@ def update(root, home, read, permitted, mask, history, question, receipt, publis
     if desired is not None:
         if new != old or desired != previous:
             s["pending"] = dict(book=new, mask=mask, rollback=event["event"] == "ROLLBACK")
+            if event["event"] in ("RELEASE", "TESTS"):
+                s["pending"]["evidence"] = dict(request=req, example=receipt["example"],
+                                                revision=receipt["revision"], at=int(time.time()))
+            ensure(permitted(), "pause")
             crm.save(path, s)
         event["skill"] = publish(home, desired, previous, permitted, name=NAME)
         s.pop("pending", None)
-    if new != old:
+    if event["event"] == "ROLLBACK" or new["sha"] != old["sha"]:
         s["prior"] = old if event["event"] != "ROLLBACK" else None
     s.update(current=new, mask=mask)
     if history:
@@ -228,6 +281,7 @@ def update(root, home, read, permitted, mask, history, question, receipt, publis
     if question and (not s.get("request") or s["request"]["id"] != question["id"]):
         seed = proposal.propose(mask, s["history"][:-1], new["clauses"])
         s["request"] = dict(id=question["id"], mask=mask, seed=seed, base=new["sha"], technicalOnly=technical)
+        offer_boundary(s["request"], new, technical)
     ensure(permitted(), "pause")
     proof = crm.save(path, s)
     saved = read(path)
@@ -235,8 +289,8 @@ def update(root, home, read, permitted, mask, history, question, receipt, publis
     live = saved["current"]
     matrix = verify(live)
     ensure(_same_live(home, desired), "native_readback")
-    event.update(sha=live["sha"], readback=proof, rules=len(live["clauses"]), checks=len(matrix),
+    event.update(sha=live["sha"], suite=suite_digest(live["tests"]), readback=proof,
+                 rules=len(live["clauses"]), checks=len(matrix),
                  examples=sum(len(xs) for pair in live["tests"] for xs in pair),
                  active=matrix[mask], paidCalls=0, sent=0)
     return event, s.get("request")
-

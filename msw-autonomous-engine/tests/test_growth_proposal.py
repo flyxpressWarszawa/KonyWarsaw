@@ -63,6 +63,21 @@ class Proposals(unittest.TestCase):
         self.assertIn("Brak pasujących", p.render(clauses, []))
         self.assertIn("bez sygnałów", p.render([[8,16,3]], [0]))
 
+    def test_existing_specialization_covers_only_its_observation(self):
+        basic = [[2,0,1], [4,0,2], [512,0,9]]
+        clauses = basic + [[518,0,1]]
+        self.assertIsNone(p.propose(518, [518], clauses))
+        self.assertEqual(p.propose(6, [518], clauses), [6,0,1])
+
+    def test_boundary_for_absence_and_exhaustion(self):
+        clauses, tests = [[3,8,0]], [[[3], [1,2]]]
+        self.assertIsNone(p.boundary(11, clauses, tests))
+        self.assertEqual(p.boundary(3, clauses, tests),
+                         dict(index=0, rule=[3,8,0], hit=3, miss=11))
+        tests[0][1].append(11)
+        self.assertIsNone(p.boundary(3, clauses, tests))
+        self.assertIsNone(p.boundary(7, clauses, [[list(range(32)), list(range(32,64))]]))
+
     def test_no_untrusted_content(self):
         for bad in (-1, 1, True, "extra"):
             with self.assertRaises(ValueError):

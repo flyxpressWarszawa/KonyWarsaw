@@ -49,6 +49,21 @@ class Fit(unittest.TestCase):
         self.assertEqual(release.fit([1,0,0], [[1,5],[3]]), [1,2,0])
         self.assertEqual(release.fit([1,0,0], [[3,7],[1]]), [3,0,0])
 
+    def test_new_rules_keep_context_and_reject_spurious_specialization(self):
+        old = release.pack([], [])
+        req = dict(mask=518, seed=[6,0,1], base=old["sha"])
+        for sample in ([-1,2,0], [-1,4,0], [-1,518,6], [-1,True,0]):
+            with self.assertRaises(ValueError):
+                release.build(old, req, sample)
+        # A miss may retain the focus when it omits the companion signal.
+        new, _ = release.build(old, req, [-1,6,2])
+        self.assertEqual(new["clauses"], [[6,0,1]])
+        with self.assertRaisesRegex(ValueError, "example_context"):
+            release.build(old, dict(req, mask=513, seed=[1,0,0]), [-1,513,1])
+        current = release.pack([[3,0,0]], [[[519],[518]]])
+        with self.assertRaisesRegex(ValueError, "example_context"):
+            release.build(current, dict(mask=519, seed=None, base=current["sha"]), [0,513,1])
+
 
 class Deployment(unittest.TestCase):
     def setUp(self):
@@ -70,26 +85,30 @@ class Deployment(unittest.TestCase):
     def first(self):
         _, request = self.run_step(Q)
         self.assertEqual(request["seed"], [1,0,0])
-        return self.run_step(receipt=approval([-1, 3, 2]))[0]
+        return self.run_step(receipt=approval([-1, 3, 1]))[0]
 
-    def test_new_rule_readback_and_replay(self):
+    def test_new_rule_corrected_readback_and_replay(self):
         event = self.first()
         self.assertEqual(event["event"], "RELEASE")
         self.assertEqual([event[k] for k in ("before","after","failures","checks","active")],
-                         [[1,0,0],[1,0,0],0,1024,[0]])
-        self.assertFalse(event["repaired"])
-        self.assertIn("Sprawdź dowód nadania", self.doc.read_text())
-        self.assertIn("if (mask & 1) == 1", self.current()["current"]["code"])
-        self.assertEqual(self.run_step(receipt=approval([-1, 3, 2]))[0]["event"],"CURRENT")
-        self.assertEqual(self.run_step(mask=1)[0]["active"], [0])
+                         [[1,0,0],[3,0,0],1,1024,[0]])
+        self.assertTrue(event["repaired"])
+        self.assertIn("Porównaj liczebność", self.doc.read_text())
+        self.assertIn("if (mask & 3) == 3", self.current()["current"]["code"])
+        self.assertEqual(self.run_step(receipt=approval([-1, 3, 1]))[0]["event"],"CURRENT")
+        self.assertEqual(self.run_step(mask=1)[0]["active"], [])
+        self.assertNotIn("Porównaj liczebność", self.doc.read_text())
 
-    def test_negative_example_must_remove_focus(self):
-        self.run_step(Q)
-        event, _ = self.run_step(receipt=approval([-1,3,1]))
-        self.assertEqual(event["event"], "REJECTED")
-        self.assertEqual(event["reason"], "example_focus")
-        self.assertEqual(event["rules"], 0)
-        self.assertFalse(self.doc.exists())
+    def test_improve_installed_rule_and_keep_old_examples(self):
+        self.first()
+        before = self.current()["current"]
+        self.run_step({"id":"b"*24})
+        event, _ = self.run_step(receipt=approval([0,7,11], "b"*24))
+        self.assertEqual(event["after"], [3,8,0])
+        self.assertNotEqual(before["sha"], event["sha"])
+        self.assertEqual(before, self.current()["prior"])
+        table = release.verify(self.current()["current"])
+        self.assertEqual([table[m] for m in (1,3,7,11,519)], [[],[0],[0],[],[0]])
 
     def test_bad_candidate_no_change(self):
         first = self.first()
@@ -97,6 +116,54 @@ class Deployment(unittest.TestCase):
         event, _ = self.run_step(receipt=approval([0,7,3],"b"*24))
         self.assertEqual(event["event"],"REJECTED")
         self.assertEqual(first["sha"], event["sha"])
+
+    def test_upgrade_waiting_ticket_and_add_only_missing_checks(self):
+        self.run_step(Q, mask=5)
+        event, _ = self.run_step(receipt=approval([-1,5,4]), mask=5)
+        self.assertEqual(event["event"], "RELEASE")
+        # A ticket created by an older worker had no boundary or suite hash.
+        ticket = {"id":"c"*24}
+        self.run_step(ticket, mask=1)
+        state = self.current()
+        state["request"].pop("boundary")
+        state["current"].pop("suite")
+        crm.save(self.path, state)
+        before, req = self.run_step(ticket, mask=1)
+        self.assertEqual(req["boundary"], dict(index=0, rule=[1,0,0], hit=1, miss=0))
+        self.assertIsNone(req["seed"])
+        fingerprint = (self.doc.stat().st_ino, self.doc.read_bytes())
+        with self.assertRaisesRegex(ValueError, "no_defect"):
+            release.build(state["current"], req, [0,3,2])
+        approved = approval([0,1,0], ticket["id"])
+        event, req = self.run_step({"id":"d"*24}, approved, mask=1)
+        self.assertEqual((event["event"], event["addedTests"], event["checks"]), ("TESTS",2,1024))
+        self.assertEqual(before["sha"], event["sha"])
+        self.assertNotEqual(before["suite"], event["suite"])
+        self.assertEqual(self.current()["prior"], state["prior"])
+        self.assertEqual(fingerprint, (self.doc.stat().st_ino, self.doc.read_bytes()))
+        self.assertIsNone(req["boundary"])
+        again, _ = self.run_step(receipt=approved, mask=1)
+        self.assertEqual((again["event"], again["suite"]), ("CURRENT", event["suite"]))
+
+    def test_technical_window_never_proposes_boundary(self):
+        self.run_step(Q, mask=256)
+        self.run_step(receipt=approval([-1,256,0]), mask=256)
+        _, req = release.update(self.root, self.home, cycle.read_json, lambda:True,
+                                256, True, {"id":"f"*24}, None, publish=publish, technical=True)
+        self.assertIsNone(req["seed"])
+        self.assertNotIn("boundary", req)
+
+    def test_in_flight_review_on_upgrade_uses_exact_local_contrast(self):
+        self.run_step(Q, mask=5)
+        ticket = {"id":"e"*24}
+        self.run_step(ticket, approval([-1,5,4]), mask=1)
+        state = self.current()
+        state["request"].pop("boundary")
+        state["current"].pop("suite")
+        crm.save(self.path, state)
+        event, _ = self.run_step(receipt=approval([0,1,0], ticket["id"]), mask=1)
+        self.assertEqual((event["event"], event["addedTests"]), ("TESTS", 2))
+        self.assertEqual(event["sha"], state["current"]["sha"])
 
     def test_stale_ticket_pause_failed_gate(self):
         self.run_step(Q)
@@ -112,7 +179,7 @@ class Deployment(unittest.TestCase):
             publish(*args, **kwargs)
             raise InterruptedError()
         with self.assertRaises(InterruptedError):
-            self.run_step(receipt=approval([-1,3,2]), publisher=interrupted)
+            self.run_step(receipt=approval([-1,3,1]), publisher=interrupted)
         self.assertIn("pending", self.current())
         event, _ = self.run_step()
         self.assertEqual(event["event"], "RECOVERED")
@@ -129,7 +196,7 @@ class Deployment(unittest.TestCase):
         self.assertEqual(event["rules"], 0)
         self.assertIn("Brak aktywnych", self.doc.read_text())
         self.run_step({"id":"e"*24})
-        recovered, _ = self.run_step(receipt=approval([-1,3,2],"e"*24))
+        recovered, _ = self.run_step(receipt=approval([-1,3,1],"e"*24))
         self.assertEqual(recovered["event"], "RELEASE")
 
     def test_corrupt_second_release_reverts_first(self):
@@ -171,15 +238,14 @@ class Deployment(unittest.TestCase):
             return release.update(self.root, self.home, cycle.read_json, lambda:True,
                                   768, True, q, receipt, publish=publish, technical=True)
         self.run_step(Q)
-        self.assertEqual(step(None, approval([-1,3,2]))[0]["reason"],"changed_scope")
+        self.assertEqual(step(None, approval([-1,3,1]))[0]["reason"],"changed_scope")
         step({"id":"b"*24},None)
         self.assertEqual(step(None,approval([-1,769,256],"b"*24))[0]["reason"],"technical_scope")
         step({"id":"c"*24},None)
-        event, _ = step(None,approval([-1,768,512],"c"*24))
+        event, _ = step(None,approval([-1,768,256],"c"*24))
         self.assertEqual(event["event"], "RELEASE")
-        self.assertEqual(event["after"], [256,0,8])
+        self.assertEqual(event["after"], [768,0,8])
         self.assertTrue(event["technicalOnly"])
-        self.assertIn("liczby spraw i etapów",self.doc.read_text())
+        self.assertIn("liczby skanowanych",self.doc.read_text())
         step({"id":"d"*24},None)
         self.assertEqual(step(None,approval([0,256,512],"d"*24))[0]["reason"],"technical_scope")
-
