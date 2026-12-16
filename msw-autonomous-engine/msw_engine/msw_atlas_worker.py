@@ -28,8 +28,14 @@ def pin():
 def inspect_result(name,out,edges,count):
     require(isinstance(out,str) and len(out)<500000,'output')
     if name=='agentiker-code-intel':
-        try:data=json.loads(out)
-        except (json.JSONDecodeError,TypeError):raise ValueError('metrics')
+        def unique_object(pairs):
+            data={}
+            for key,value in pairs:
+                require(key not in data,'metrics')
+                data[key]=value
+            return data
+        try:data=json.loads(out,object_pairs_hook=unique_object)
+        except (json.JSONDecodeError,TypeError,ValueError):raise ValueError('metrics')
         require(isinstance(data,dict) and type(data.get('total_files')) is int and data['total_files']==count,'metrics')
         return dict(files=count)
     lines=[line.strip() for line in out.splitlines() if line.strip()]
