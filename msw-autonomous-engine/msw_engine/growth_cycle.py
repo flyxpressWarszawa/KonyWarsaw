@@ -206,6 +206,16 @@ def reconcile(state, publisher, permitted):
     crm.save(STATE, state)
 
 
+def diagnostic_window(plan, now):
+    """Only a verified coverage exception can drive independent infrastructure tests."""
+    ensure(plan["advisoryOnly"] is True and plan["actionsExecuted"] is False
+           and 0 <= now - plan["at"] < crm.PERIOD, "stale")
+    if plan["state"] == "ready" and plan["expiresAt"] > now:
+        return False, plan["expiresAt"]
+    ensure(plan == dict(crm.hold(plan["at"]), diagnostic="count_mismatch"), "unusable")
+    return True, plan["at"] + crm.PERIOD
+
+
 def cycle(client, router, clock=time.time, publisher=skill.publish):
     s = client.call("status")
     gate(s, clock())
@@ -213,15 +223,23 @@ def cycle(client, router, clock=time.time, publisher=skill.publish):
     state = load_state()
     ensure(now - state["last"] >= 600, "too_soon")
     plan = read_json(crm.STATE / "latest.json")
-    ensure(plan["state"] == "ready" and plan["advisoryOnly"] is True
-           and plan["actionsExecuted"] is False and 0 <= now - plan["at"] < crm.PERIOD
-           and plan["at"] > state["last"] and plan["expiresAt"] > now, "stale")
-    def permitted():
-        return gate(client.call("status"), clock()) and clock() < plan["expiresAt"]
+    technical, deadline = diagnostic_window(plan, now)
+    ensure(plan["at"] > state["last"], "stale")
 
-    reconcile(state, publisher, permitted)
+    def permitted():
+        return gate(client.call("status"), clock()) and clock() < deadline
+
+    if state.get("technicalOnly", False) != technical:
+        # Never apply delayed examples across a change in permitted scope.
+        state.update(question=None, receipt=None)
+    state["technicalOnly"] = technical
+    if not technical:
+        reconcile(state, publisher, permitted)
     consume(client, router, state, clock)
-    signals = rules.observe(s, crm.summary(plan), now)
+    if technical:
+        signals = sorted({"ROUTER"} | ({"MODEL"} & set(rules.observe(s, None, now))))
+    else:
+        signals = rules.observe(s, crm.summary(plan), now)
     # Exercise the actual routed code even when live work consists only of holds.
     task = TASKS[state["rounds"] % len(TASKS)]
     passed = True
@@ -231,11 +249,15 @@ def cycle(client, router, clock=time.time, publisher=skill.publish):
     except Exception:
         passed, count = False, 0
     old = [tuple(k) for k in state["rules"]]
-    new, tests, gain = rules.learn(old, state["observed"], signals) if passed else (old, 0, 0)
+    if technical:
+        new, gain = old, 0
+        tests = rules.verify(old, old, signals)[0] if passed else 0
+    else:
+        new, tests, gain = rules.learn(old, state["observed"], signals) if passed else (old, 0, 0)
     size = len(rules.select(new, signals))
     outcome = "idle"
 
-    if new and passed:
+    if new and passed and not technical:
         raw = rules.compile_skill(new)
         previous = rules.compile_skill(old) if old else None
         if gain:
@@ -257,7 +279,7 @@ def cycle(client, router, clock=time.time, publisher=skill.publish):
         q = dict(id=secrets.token_hex(12), at=int(clock()), revision=s["registryRevision"])
         state["question"] = q
     proof = crm.save(STATE, state)
-    emit("CYCLE", at=now, signals=signals, before=size-gain, after=size, total=len(new),
+    emit("CYCLE", at=now, technicalOnly=technical, signals=signals, before=size-gain, after=size, total=len(new),
          probeResult="PASS" if passed else "FAIL", regressionPairs=len(state.get("cases", [])),
          added=new[-1] if gain else [], tests=tests, probe=task, checks=count,
          skill=outcome, sha=state.get("sha"), receipt=proof, question=q["id"],
@@ -278,16 +300,19 @@ class Panel:
 def joint(panel, state, history, clock=time.time):
     from msw_engine import growth_release as release, growth_proposal as proposal
     plan = read_json(crm.STATE / "latest.json")
-    ensure(plan["state"] == "ready" and plan["advisoryOnly"] is True
-           and plan["actionsExecuted"] is False and plan["at"] == state["verifiedAt"]
-           and 0 <= clock() - plan["at"] < crm.PERIOD, "joint_plan")
+    technical, deadline = diagnostic_window(plan, clock())
+    ensure(plan["at"] == state["verifiedAt"], "joint_plan")
 
     def permitted():
-        return gate(panel.call("status"), clock()) and clock() < plan["expiresAt"]
+        return gate(panel.call("status"), clock()) and clock() < deadline
 
-    mask = proposal.observe(plan, state["observed"][-1])
+    if technical:
+        # Never route a held case. Restrict generation to the two infrastructure bits.
+        mask = 256 | (512 if "MODEL" in state["observed"][-1] else 0)
+    else:
+        mask = proposal.observe(plan, state["observed"][-1])
     event, request = release.update(ROOT, crm.HOME, read_json, permitted, mask, history,
-                                    state["question"], state["receipt"])
+                                    state["question"], state["receipt"], technical=technical)
     print("MSW_GROWTH_V2 " + json.dumps(event, sort_keys=True), flush=True)
     if request:
         print("MSW_GROWTH_V2 " + json.dumps(dict(event="PROPOSAL", **request), sort_keys=True), flush=True)

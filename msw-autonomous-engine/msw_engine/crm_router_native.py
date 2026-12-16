@@ -228,9 +228,33 @@ def plan(matching, router, now):
             "externalModelCalls": 0, "costUsd": 0}
 
 
+def coverage_gap(snapshot):
+    """Identify a count mismatch without forwarding any case details to diagnostics."""
+    if not (snapshot.get("ok") is True and snapshot.get("scope") == SCOPE
+            and snapshot.get("sent") is False):
+        return False
+    coverage, routing, rows = snapshot["coverage"], snapshot["routing"], snapshot["rows"]
+    total = count(coverage["total"])
+    active = [r["leadId"] for r in rows if r.get("active") is True]
+    routed = [r["leadId"] for r in routing["rows"]]
+    return (count(coverage["scanned"]) == total and routing["state"] == "ready"
+            and routing["advisoryOnly"] is True and routing["actionsExecuted"] is False
+            and count(routing["missing"]) == 0 and len(rows) <= 200
+            and all(type(r.get("active")) is bool for r in rows)
+            and all(type(x) is str and ID.fullmatch(x) for x in active)
+            and set(active) == set(routed) and len(active) == len(set(active)) == len(routed) < total)
+
+
 def read_cycle(client, router, clock=time.time):
     crm_ready(client, clock())
     matching = client.call("portals.run", {"op": "assignments", "portal": "crm", "args": {}})
+    if coverage_gap(matching):
+        crm_ready(client, clock())
+        # Preserve the closed, immediately expired CRM state. Only the fact of
+        # a count discrepancy is fresh enough for independent synthetic tests.
+        result = hold(clock())
+        result["diagnostic"] = "count_mismatch"
+        return result
     result = plan(matching, router, clock())
     crm_ready(client, clock())
     return result
@@ -245,6 +269,7 @@ def hold(now):
 def summary(value):
     plans = value["plans"]
     return {"state": value["state"], "at": value["at"], "catalogVersion": RELEASE, "total": len(plans),
+            "coverageGap": value.get("diagnostic") == "count_mismatch",
             "advisory": sum(x["state"] == "ADVISORY_ONLY" for x in plans),
             "held": sum(x["state"] == "HOLD" for x in plans),
             "specialistNoMatch": sum(x["specialistStatus"] == "NO_MATCH" for x in plans),
