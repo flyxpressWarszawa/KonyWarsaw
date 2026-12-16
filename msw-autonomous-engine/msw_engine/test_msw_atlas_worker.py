@@ -10,6 +10,14 @@ spec.loader.exec_module(worker)
 
 
 class AtlasWorkerResultTests(unittest.TestCase):
+    def test_child_proof_rejects_duplicate_result_records(self):
+        lines = [
+            'MSW_RESULT {"name":"agentiker-scout","enabled":true}',
+            'MSW_RESULT {"name":"agentiker-scout","enabled":true}',
+        ]
+        with self.assertRaisesRegex(ValueError, "proof"):
+            worker.extract_result(lines, "agentiker-scout")
+
     def test_code_intel_accepts_structured_metrics(self):
         self.assertEqual(
             worker.inspect_result("agentiker-code-intel",'{"total_files":3}',[],3),
@@ -118,3 +126,4 @@ class AtlasWorkerResultTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main(verbosity=2)
+
