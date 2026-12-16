@@ -43,6 +43,15 @@ class AtlasWorkerResultTests(unittest.TestCase):
                 3,
             )
 
+    def test_code_intel_rejects_duplicate_metric_key(self):
+        with self.assertRaisesRegex(ValueError,"metrics"):
+            worker.inspect_result(
+                "agentiker-code-intel",
+                '{"total_files":1,"total_files":3}',
+                [],
+                3,
+            )
+
     def test_graph_requires_every_expected_edge(self):
         with self.assertRaisesRegex(ValueError,"graph"):
             worker.inspect_result(
