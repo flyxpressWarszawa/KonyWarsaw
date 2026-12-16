@@ -360,24 +360,46 @@ async def run(secret,repair=False):
                 opts=interface.get('snapshot',[])
                 if len(opts)!=1 or opts[0].get('label')!='2026-12-06 00:50' or opts[0].get('value')!='4':
                     raise Blocked('snapshot_identity_changed')
-                # Support both JavaScript object syntax and quoted JSON keys.
-                candidates=set(re.findall(r'\bapiUrl["\x27]?\s*[:=]\s*["\x27]([^"\x27]+)["\x27]',raw))
-                # Additional evidence from literal first-party plugin routes.
-                literals=set(re.findall(r'/CMD_PLUGINS/backup_manager/[A-Za-z0-9_./-]{1,140}',raw))
-                report['api_route_candidates']=sorted(u for u in literals if '..' not in u and '/images/' not in u)[:25]
+                # Decode escaped URL strings without executing page scripts.
+                from html import unescape
+                from urllib.parse import urlsplit
+                page=unescape(raw).replace(r'\/','/').replace(r'\u002f','/').replace(r'\u002F','/')
+                sources=[page]
+                for asset in ('backup-api.js','backup-navigation.js','backup-ui.js'):
+                    async with da.get(HOST+prefix+'images/js/'+asset,allow_redirects=False) as r:
+                        if r.status==200:sources.append((await bounded(r)).decode('utf-8','replace'))
                 urls=set()
-                for u in candidates:
-                    if u.startswith(HOST+prefix):u=u[len(HOST):]
-                    if u.startswith(prefix):
-                        path=u
-                    elif re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_./-]{0,139}',u):
-                        path=prefix+u
-                    else:continue
-                    if re.fullmatch(re.escape(prefix)+r'[A-Za-z0-9_./-]{1,140}',path) and '..' not in path and '/images/' not in path:
-                        urls.add(path)
+                for code in sources:
+                    candidates=set(re.findall(r'\bapiUrl["\x27]?\s*[:=]\s*["\x27]([^"\x27]+)["\x27]',code))
+                    candidates.update(re.findall(r'["\x27]((?:/CMD_PLUGINS/backup_manager/)?[A-Za-z0-9_/-]*api[A-Za-z0-9_.-]*\.(?:html|php|json))["\x27]',code,re.I))
+                    for value in candidates:
+                        try:
+                            parsed=urlsplit(value)
+                            if parsed.netloc and (parsed.scheme!='https' or parsed.netloc!=urlsplit(HOST).netloc):continue
+                            if parsed.query or parsed.fragment:continue
+                            path=parsed.path
+                            if not path.startswith('/'):path=prefix+path
+                            if path==prefix.rstrip('/') or (path.startswith(prefix) and re.fullmatch(r'[A-Za-z0-9_./-]+',path) and '..' not in path and '/images/' not in path):
+                                urls.add(path)
+                        except ValueError:continue
                 report['configured_api_candidates']=sorted(urls)
-                if len(urls)!=1:raise Blocked('api_url_not_unambiguous')
-                url=HOST+next(iter(urls))
+                # Read-only discovery on the already observed plugin route; a
+                # candidate is accepted only if it returns structured snapshot
+                # files with the expected domain root. No guessed POST route.
+                candidates=sorted(urls|{prefix,prefix.rstrip('/')})
+                verified=[]
+                for path in candidates[:12]:
+                    try:
+                        async with da.get(HOST+path,params={'action':'get_files','backup':'4','path':''},allow_redirects=False) as r:
+                            if r.status!=200:continue
+                            data=json.loads(await bounded(r))
+                        if isinstance(data,dict) and data.get('status')=='success' and str(data.get('current_path','')).strip('/')=='' and isinstance(data.get('files'),list) and any(isinstance(x,dict) and x.get('name')=='domains' for x in data['files']):
+                            verified.append(path)
+                    except Exception:continue
+                report['verified_read_routes']=verified
+                if len(verified)!=1:raise Blocked('backup_read_route_not_unambiguous')
+                url=HOST+verified[0]
+                urls={verified[0]}
                 async def api(action,**params):
                     async with da.get(url,params={'action':action,**params},allow_redirects=False) as r:
                         if r.status!=200:raise Blocked('backup_api_http_'+str(r.status))
