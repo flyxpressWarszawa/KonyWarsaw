@@ -69,9 +69,47 @@ def propose(mask, previous_masks, clauses):
         bits = _BIT[focus] | _BIT[other]
         pair = (bits, 0, SIGNALS.index(focus))
         repeats = sum((m & bits) == bits for m in recent)
-        if repeats and mask & bits == bits and pair not in existing:
+        # A specialized comparison already covering this observation must
+        # not prompt another copy of the same draft every round.
+        covered = any(idx == pair[2] and need & bits == bits
+                      and mask & (need | avoid) == need for need, avoid, idx in clauses)
+        if repeats and mask & bits == bits and not covered:
             options.append((repeats, -_PRIORITY.index(focus), pair))
     return list(max(options)[2]) if options else None
+
+
+def supported_refinement(seed, fixed):
+    """A positive context can narrow a new singleton only to a reviewed pair."""
+    focus = SIGNALS[seed[2]]
+    return (seed == [_BIT[focus], 0, seed[2]]
+            and any(a == focus and fixed == [_BIT[a] | _BIT[b], 0, seed[2]]
+                    for a, b in _CONTEXT))
+
+
+def boundary(mask, clauses, tests):
+    """Offer one new one-bit contrast, first in isolation, then in context."""
+    validate(clauses)
+    options = []
+    for i, (need, avoid, focus) in enumerate(clauses):
+        if mask & (need | avoid) != need:
+            continue
+        yes, no = tests[i]
+        for hit in dict.fromkeys((need, mask)):
+            for n in range(len(SIGNALS)):
+                bit = 1 << n
+                if not (need | avoid) & bit:
+                    continue
+                miss = hit ^ bit
+                if (hit in yes and miss in no or len(yes) + (hit not in yes) > 32
+                        or len(no) + (miss not in no) > 32):
+                    continue
+                # Exercise untested literals before repeating them with different surroundings.
+                covered = any((row ^ bit) in no for row in yes)
+                options.append((covered, len(yes)+len(no), hit != need, i, n, hit, miss))
+    if not options:
+        return None
+    _, _, _, i, _, hit, miss = min(options)
+    return dict(index=i, rule=clauses[i], hit=hit, miss=miss)
 
 
 def render(clauses, active_indices):
