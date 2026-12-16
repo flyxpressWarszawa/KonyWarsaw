@@ -31,11 +31,11 @@ def _check(ok):
         raise ValueError("growth_skill_check")
 
 
-def _native(home, include_disabled):
+def _native(home, include_disabled, name=NAME):
     env = dict(PATH=f"{Path(sys.executable).parent}:/usr/local/bin:/usr/bin:/bin",
                HOME=str(home), HERMES_HOME=str(home), LANG="C.UTF-8",
                HERMES_ENABLE_PROJECT_PLUGINS="0", NO_COLOR="1")
-    out = subprocess.run([sys.executable, "-I", "-B", "-c", _CATALOG, NAME, str(int(include_disabled))],
+    out = subprocess.run([sys.executable, "-I", "-B", "-c", _CATALOG, name, str(int(include_disabled))],
                          cwd=home, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                          stderr=subprocess.DEVNULL, timeout=20, check=True).stdout
     lines = [line[13:] for line in out.splitlines() if line.startswith(b"GROWTH_INDEX ")]
@@ -68,24 +68,27 @@ def _write(path, raw, mode=0o600):
 
 
 def publish(home: Path, raw: bytes, previous: bytes | None, permitted: Callable[[], bool],
-            discover: Callable = _native) -> str:
+            discover: Callable = _native, *, name: str = NAME) -> str:
     """Compare with the last trusted version, stage, publish and verify native visibility."""
+    _check(name in (NAME, "msw-diagnoza-kolejki"))
+    if discover is _native:
+        discover = lambda h, all_rows: _native(h, all_rows, name)
     _check(type(raw) is bytes and len(raw) <= LIMIT and b"\0" not in raw)
     lines = raw.decode("utf-8").splitlines()
-    _check(len(lines) >= 5 and lines[:2] == ["---", "name: " + NAME]
+    _check(len(lines) >= 5 and lines[:2] == ["---", "name: " + name]
            and lines[2].startswith("description: ") and lines[2][13:].strip()
            and lines[3] == "---" and any(x.strip() for x in lines[4:]))
     root = home / "skills"
-    path = root / NAME / "SKILL.md"
+    path = root / name / "SKILL.md"
     _directory(home)
     _directory(root)
     lock = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         _check(permitted() is True)
-        _check(all(p == path.parent for p in root.rglob("*") if p.name.casefold() == NAME))
+        _check(all(p == path.parent for p in root.rglob("*") if p.name.casefold() == name))
         before = _snapshot(path) if os.path.lexists(path.parent) else None
-        match = [(NAME, NAME, str(path))]
+        match = [(name, name, str(path))]
         _check(discover(home, True) == (match if before else []))
         if before:
             _check(discover(home, False) == match)
@@ -97,11 +100,11 @@ def publish(home: Path, raw: bytes, previous: bytes | None, permitted: Callable[
             _check(previous is None)
         with tempfile.TemporaryDirectory(dir=home, prefix=".growth-") as tmp:
             trial = Path(tmp)
-            stage = trial / "skills" / NAME / "SKILL.md"
+            stage = trial / "skills" / name / "SKILL.md"
             stage.parent.mkdir(mode=0o700, parents=True)
             _write(stage, raw)
             installed = _snapshot(stage)
-            _check(installed[0] == raw and discover(trial, False) == [(NAME, NAME, str(stage))])
+            _check(installed[0] == raw and discover(trial, False) == [(name, name, str(stage))])
             if before:
                 _write(trial / "previous", previous, before[3])
             _check(permitted() is True and _snapshot(stage) == installed)
