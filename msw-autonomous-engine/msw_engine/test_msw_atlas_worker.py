@@ -70,6 +70,15 @@ class AtlasWorkerResultTests(unittest.TestCase):
                 2,
             )
 
+    def test_graph_rejects_empty_dependency_proof(self):
+        with self.assertRaisesRegex(ValueError,"graph"):
+            worker.inspect_result(
+                "agentiker-scout",
+                "flowchart LR",
+                [],
+                0,
+            )
+
     def test_graph_rejects_edge_name_fragment(self):
         with self.assertRaisesRegex(ValueError,"graph"):
             worker.inspect_result(
