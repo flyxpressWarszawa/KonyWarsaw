@@ -9,6 +9,33 @@ from msw_engine.fleet_scheduler import FleetScheduler, public_base, fetch_roster
 
 
 class FleetSchedulerTest(unittest.TestCase):
+    def test_busy_pump_backs_off_without_pausing_cron_or_satellites(self):
+        now, pump_calls, wakes = [100000], [], []
+        outcomes = [
+            {"state": "ran", "steps": {"connections": {"state": "retry", "code": "mswpc108_control_connection_busy"}}},
+            {"state": "ran", "steps": {"connections": {"state": "retry", "code": "mswpc108_control_connection_busy"}}},
+            {"state": "ran", "steps": {"connections": {"state": "checked"}}},
+        ]
+        def pump():
+            pump_calls.append(now[0])
+            return outcomes.pop(0)
+        with tempfile.TemporaryDirectory() as folder:
+            scheduler = FleetScheduler("https://central.pl", Path(folder),
+                                       fetch=lambda: [{"site_id": "one", "url": "https://one.pl"}],
+                                       wake=lambda url: wakes.append(url) or 200,
+                                       maintain=pump, clock=lambda: now[0])
+            self.assertEqual(scheduler.step()["control_retry_seconds"], 120)
+            now[0] += 60
+            scheduler.step()
+            self.assertEqual(len(pump_calls), 1)
+            self.assertGreater(wakes.count("https://one.pl"), 1)
+            now[0] += 60
+            self.assertEqual(scheduler.step()["control_retry_seconds"], 240)
+            now[0] += 240
+            self.assertEqual(scheduler.step()["control_retry_seconds"], 60)
+            self.assertEqual(len(pump_calls), 3)
+            self.assertGreaterEqual(wakes.count("https://central.pl"), 2)
+
     def test_control_plane_failure_keeps_all_satellite_wakes_independent(self):
         def unavailable():
             raise TimeoutError()
